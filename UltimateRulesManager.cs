@@ -275,21 +275,31 @@ namespace PuckUltimateFrisbeeMod
             // Live-tunable effort multiplier (1.0 = realistic default, >1.0 = requires harder whip, <1.0 = easier)
             public static float WhipEffortScale = 1.2f;
 
+            // Live-tunable swing-to-release direction influence (lateral side vector on release)
+            public static float SwingSideInfluence = 0.90f;      // Higher = stronger pull along lateral swing
+            public static float MaxSwingDeflectionDeg = 42.0f;   // Max horizontal release angle offset from aim
+            public static float SwingDirectionDeadzone = 0.35f;  // Ignores tiny hand jitter below this m/s
+
             // Peak hold grace windows so normal aim-and-release timing (and network ping)
             // never collapses a mid-range throw into a soft floater.
             private const float WhipPeakHoldSeconds = 0.18f;
             private const float WhipPostHoldDecayRate = 1.85f;
             private const float TravelPeakHoldSeconds = 0.24f;
             private const float TravelPostHoldDecayRate = 0.55f;
+            private const float SwingPeakHoldSeconds = 0.11f;
 
             public bool IsArmed = false;
             public bool RequireFreshLmbPress = false;
             public float ArmStartTime = 0f;
 
             public Vector3 PrevLocalHand = Vector3.zero;
+            public Vector3 PrevWorldHandPos = Vector3.zero;
+            public Vector3 PrevBodyPos = Vector3.zero;
             public Vector3 SmoothedLocalVel = Vector3.zero;
             public Vector3 PrevSmoothedLocalVel = Vector3.zero;
             public Vector3 SmoothedHorizWorldVel = Vector3.zero;
+            public Vector3 SmoothedReleaseSwingVel = Vector3.zero;
+            public Vector3 ReleaseSwingVector = Vector3.zero;
             public Vector2 PrevStickAngle = Vector2.zero;
             public float SmoothedAngularSpeed = 0f;
             public float PrevBladeAngle = 0f;
@@ -309,6 +319,7 @@ namespace PuckUltimateFrisbeeMod
             private Vector2 _deepestCoilAngle = Vector2.zero;
             private float _lastWhipPeakTime = -999f;
             private float _lastTravelPeakTime = -999f;
+            private float _lastSwingPeakTime = -999f;
             private UltimateThrowType _lastThrowType = UltimateThrowType.Backhand;
 
             public void OnCatchOrPickup(Player holder)
@@ -335,7 +346,10 @@ namespace PuckUltimateFrisbeeMod
 
                 if (body != null && stick != null)
                 {
-                    PrevLocalHand = body.transform.InverseTransformPoint(GetHandWorldPosition(stick));
+                    Vector3 worldHand = GetHandWorldPosition(stick);
+                    PrevWorldHandPos = worldHand;
+                    PrevBodyPos = body.transform.position;
+                    PrevLocalHand = body.transform.InverseTransformPoint(worldHand);
                 }
                 _deepestCoilHand = PrevLocalHand;
                 PrevStickAngle = stickAngle;
@@ -343,6 +357,7 @@ namespace PuckUltimateFrisbeeMod
                 PrevBladeAngle = bladeAngle;
                 _lastWhipPeakTime = Time.time;
                 _lastTravelPeakTime = Time.time;
+                _lastSwingPeakTime = Time.time;
             }
 
             public void UpdateArm(
@@ -358,9 +373,38 @@ namespace PuckUltimateFrisbeeMod
                 if (!IsArmed || body == null || stick == null) return;
                 dt = Mathf.Clamp(dt, 0.002f, 0.05f);
 
-                Vector3 localHand = body.transform.InverseTransformPoint(GetHandWorldPosition(stick));
+                Vector3 worldHand = GetHandWorldPosition(stick);
+                Vector3 bodyPos = body.transform.position;
+                Vector3 localHand = body.transform.InverseTransformPoint(worldHand);
                 Vector3 handStep = localHand - PrevLocalHand;
                 Vector3 rawLocalVel = Vector3.ClampMagnitude(handStep / dt, 14.0f);
+
+                // World-space hand swing velocity relative to the body's pivot (captures BOTH arm sweep & torso turn)
+                Vector3 relWorldStep = (worldHand - PrevWorldHandPos) - (bodyPos - PrevBodyPos);
+                relWorldStep.y = 0f;
+                Vector3 rawWorldSwingVel = Vector3.ClampMagnitude(relWorldStep / dt, 14.0f);
+                PrevWorldHandPos = worldHand;
+                PrevBodyPos = bodyPos;
+
+                float swingAlpha = 1f - Mathf.Exp(-dt * 22f);
+                SmoothedReleaseSwingVel = Vector3.Lerp(SmoothedReleaseSwingVel, rawWorldSwingVel, swingAlpha);
+
+                // Hold peak release swing briefly for crisp finger-lift/ping timing,
+                // but snap immediately on direction reversal (windup -> forward whip)
+                float curSwingSpd = SmoothedReleaseSwingVel.magnitude;
+                float heldSwingSpd = ReleaseSwingVector.magnitude;
+                bool swingReversed = curSwingSpd > 0.45f && heldSwingSpd > 0.45f &&
+                                     Vector3.Dot(SmoothedReleaseSwingVel / curSwingSpd, ReleaseSwingVector / heldSwingSpd) < 0.25f;
+
+                if (swingReversed || curSwingSpd >= heldSwingSpd)
+                {
+                    ReleaseSwingVector = SmoothedReleaseSwingVel;
+                    _lastSwingPeakTime = Time.time;
+                }
+                else if ((Time.time - _lastSwingPeakTime) > SwingPeakHoldSeconds)
+                {
+                    ReleaseSwingVector = Vector3.Lerp(ReleaseSwingVector, SmoothedReleaseSwingVel, 1f - Mathf.Exp(-dt * 12f));
+                }
 
                 // Framerate-independent exponential smoothing (~65ms velocity window)
                 float velAlpha = 1f - Mathf.Exp(-dt * 15f);
@@ -418,7 +462,6 @@ namespace PuckUltimateFrisbeeMod
                 {
                     CoilSweepDeg = Mathf.Min(120f, CoilSweepDeg + angleDelta.magnitude);
 
-                    // If the player pulls back after a forward swing (pumping/re-winding), bleed old forward stroke
                     if (rawWindupSpeed > 0.65f && StrokeDistance > 0.14f)
                     {
                         float rewindDecay = Mathf.Exp(-dt * 4.5f);
@@ -430,7 +473,6 @@ namespace PuckUltimateFrisbeeMod
                     }
                 }
 
-                // Always track the deepest point of the current windup without losing apex depth on reversal
                 bool updatedDeepest = false;
                 if (localHand.z < _deepestCoilHand.z)
                 {
@@ -467,9 +509,7 @@ namespace PuckUltimateFrisbeeMod
                     _deepestCoilAngle = currentStickAngle;
                 }
 
-                // -------------------------------------------------------------
-                // 1. SPATIAL COIL (Genuine Windup Unlocks Full Huck Ceiling)
-                // -------------------------------------------------------------
+                // 1. SPATIAL COIL
                 float stanceCoil;
                 switch (throwType)
                 {
@@ -480,7 +520,6 @@ namespace PuckUltimateFrisbeeMod
                         break;
 
                     case UltimateThrowType.Forehand:
-                        // Requires cocking behind the hip rather than merely holding the arm out to the side
                         stanceCoil = Mathf.Clamp01(Mathf.Max(
                             (rearPull - 0.06f) / 0.36f,
                             ((domSideX - 0.30f) / 0.42f) * 0.60f + (rearPull / 0.34f) * 0.45f));
@@ -503,9 +542,7 @@ namespace PuckUltimateFrisbeeMod
                 float coilDecay = holdingStroke ? 0f : (dt * 0.08f);
                 PeakCoil = Mathf.Max(instantCoil, PeakCoil - coilDecay);
 
-                // -------------------------------------------------------------
                 // 2. GEOMETRIC STROKE TRAVEL + DIRECTIONAL WHIP / SNAP
-                // -------------------------------------------------------------
                 float fwdVel = Mathf.Max(0f, SmoothedLocalVel.z);
                 float sweepToDomVel = Mathf.Max(0f, SmoothedLocalVel.x * domSign);
                 float sweepInwardVel = Mathf.Max(0f, -SmoothedLocalVel.x * domSign);
@@ -534,7 +571,6 @@ namespace PuckUltimateFrisbeeMod
                         break;
 
                     case UltimateThrowType.Forehand:
-                        // Pure forward + slight inward snap (ignores sideways outward wiggle)
                         directionalSpeed = Mathf.Sqrt(fwdVel * fwdVel + (sweepInwardVel * 0.55f) * (sweepInwardVel * 0.55f));
                         {
                             float tz = Mathf.Max(0f, fromCoil.z);
@@ -575,11 +611,7 @@ namespace PuckUltimateFrisbeeMod
                 }
 
                 float effort = Mathf.Clamp(WhipEffortScale, 0.5f, 2.0f);
-                // Keep full speed effort (1.2x), but scale physical distance gently
-                // so max effort never exceeds the arm's physical workspace.
-                float travelEffort = Mathf.Lerp(1.0f, effort, 0.45f);
 
-                // Track peak geometric stroke travel with a generous grace window
                 if (forwardTravel >= StrokeDistance)
                 {
                     StrokeDistance = forwardTravel;
@@ -608,12 +640,10 @@ namespace PuckUltimateFrisbeeMod
                     PeakTravel = Mathf.MoveTowards(PeakTravel, instantTravel01, dt * TravelPostHoldDecayRate);
                 }
 
-                // Low deadzone so calm mid-range pushes register smoothly, while max snap still takes real speed
                 float linearScore = Mathf.Clamp01((directionalSpeed - 0.35f) / ((linearMaxSpeed * effort) - 0.35f));
                 float angularScore = Mathf.Clamp01((SmoothedAngularSpeed - 30f) / ((angularMaxDegSec * effort) - 30f));
                 float speedScore = Mathf.Clamp01(linearScore * 0.65f + angularScore * 0.35f);
 
-                // Travel gate ensures a short wrist flick caps cleanly in mid-range instead of hitting 100%
                 float travelGate = Mathf.Lerp(0.22f, 1.0f, Mathf.Pow(PeakTravel, 0.85f));
                 float instantWhip = speedScore * travelGate;
 
@@ -630,9 +660,7 @@ namespace PuckUltimateFrisbeeMod
 
                 PeakAngularWhip = Mathf.Max(angularScore, PeakAngularWhip * Mathf.Exp(-dt * 2.5f));
 
-                // -------------------------------------------------------------
                 // 3. OFF-AXIS TORQUE (WOBBLE) FROM SWING PLANE & JERKINESS
-                // -------------------------------------------------------------
                 float handSpeed = SmoothedLocalVel.magnitude;
                 float wobbleAlpha = 1f - Mathf.Exp(-dt * 10f);
                 if (handSpeed > 0.65f)
@@ -691,15 +719,11 @@ namespace PuckUltimateFrisbeeMod
 
             public float GetCombinedThrowPower(UltimateThrowType throwType, float pivotExtension01)
             {
-                // 1. Grip readiness floor (gentle touch dump on quick tap; clean short pass when gripped)
                 float gripHold01 = IsArmed ? Mathf.Clamp01((Time.time - ArmStartTime) / 0.18f) : 0f;
                 float gripBase = Mathf.Lerp(0.09f, 0.15f, gripHold01);
 
-                // 2. Committed arm follow-through (+0.02 coil headroom at the top end)
                 float strokeContribution = PeakTravel * (0.18f + 0.14f * PeakCoil);
 
-                // 3. Snap / whip (+0.04 coil headroom so full-effort hucks hit 100% reliably)
-                // Just +0.03 headroom on the coiled whip term (total max 1.03, clamped to 1.0)
                 float whipContribution;
                 switch (throwType)
                 {
@@ -736,17 +760,46 @@ namespace PuckUltimateFrisbeeMod
                 if (baseAimForward.sqrMagnitude < 0.001f) baseAimForward = Vector3.forward;
                 baseAimForward.Normalize();
 
-                float tangentSpeed = SmoothedHorizWorldVel.magnitude;
-                if (tangentSpeed < 0.75f) return baseAimForward;
+                // Prefer the responsive world-space release swing vector (with brief peak hold)
+                Vector3 swingVel = ReleaseSwingVector.sqrMagnitude > SmoothedHorizWorldVel.sqrMagnitude
+                    ? ReleaseSwingVector
+                    : SmoothedHorizWorldVel;
+                swingVel.y = 0f;
 
-                Vector3 tangentDir = SmoothedHorizWorldVel / tangentSpeed;
-                if (Vector3.Dot(tangentDir, baseAimForward) < 0.25f) return baseAimForward;
+                if (swingVel.magnitude <= SwingDirectionDeadzone)
+                {
+                    return baseAimForward;
+                }
 
-                float signedAngle = Vector3.SignedAngle(baseAimForward, tangentDir, Vector3.up);
-                float releaseOffsetDeg = Mathf.Clamp(signedAngle * 0.24f, -20f, 20f);
-                return (Quaternion.Euler(0f, releaseOffsetDeg, 0f) * baseAimForward).normalized;
+                // Decompose into forward push and lateral side vector
+                Vector3 baseRight = Vector3.Cross(Vector3.up, baseAimForward);
+                float forwardComp = Vector3.Dot(swingVel, baseAimForward);
+                float sideComp = Vector3.Dot(swingVel, baseRight);
+
+                float absSide = Mathf.Abs(sideComp);
+                if (absSide <= SwingDirectionDeadzone)
+                {
+                    return baseAimForward;
+                }
+
+                float effectiveSide = Mathf.Sign(sideComp) * (absSide - SwingDirectionDeadzone);
+
+                // Damp accidental releases made mid-backswing (actively pulling straight away from target)
+                if (forwardComp < -0.6f)
+                {
+                    float backswingDamp = Mathf.Lerp(1.0f, 0.30f, Mathf.Clamp01((-forwardComp - 0.6f) / 2.4f));
+                    effectiveSide *= backswingDamp;
+                }
+
+                // Combine aim forward with the lateral swing side vector:
+                // Pushing forward stabilizes the line; whipping sideways deflects along the swing arc
+                float forwardRef = 4.0f + Mathf.Max(0f, forwardComp) * 0.65f;
+                Vector3 combinedDir = (baseAimForward * forwardRef) + (baseRight * (effectiveSide * SwingSideInfluence));
+
+                float signedAngle = Vector3.SignedAngle(baseAimForward, combinedDir, Vector3.up);
+                float clampedAngle = Mathf.Clamp(signedAngle, -MaxSwingDeflectionDeg, MaxSwingDeflectionDeg);
+                return (Quaternion.Euler(0f, clampedAngle, 0f) * baseAimForward).normalized;
             }
-
 
             public void Reset()
             {
@@ -765,10 +818,13 @@ namespace PuckUltimateFrisbeeMod
                 SmoothedLocalVel = Vector3.zero;
                 PrevSmoothedLocalVel = Vector3.zero;
                 SmoothedHorizWorldVel = Vector3.zero;
+                SmoothedReleaseSwingVel = Vector3.zero;
+                ReleaseSwingVector = Vector3.zero;
                 _deepestCoilHand = Vector3.zero;
                 _deepestCoilAngle = Vector2.zero;
                 _lastWhipPeakTime = -999f;
                 _lastTravelPeakTime = -999f;
+                _lastSwingPeakTime = -999f;
             }
         }
 

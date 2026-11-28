@@ -25,9 +25,61 @@ namespace PuckUltimateFrisbeeMod
             public int LongestLocalAxis = 2; // 0 = X, 1 = Y, 2 = Z
             public Vector3 NativeModelCenterOffset = Vector3.zero;
 
+            // --- First-Person Finger-Squeeze Grip Animation ---
+            private class FingerBoneBinding
+            {
+                public Transform Bone;
+                public Transform ChildTip;
+                public Quaternion RestLocalRot;
+                public bool IsThumb;
+                public int SegmentIndex;     // 1 = proximal/knuckle, 2 = middle, 3 = distal/tip
+                public float FingerStagger;  // Slight natural wrap difference from index -> pinky
+            }
+
+            private struct BlendShapeBinding
+            {
+                public SkinnedMeshRenderer Renderer;
+                public int ShapeIndex;
+            }
+
+            private class ProceduralHandMeshBinding
+            {
+                public MeshFilter Filter;
+                public Mesh RuntimeMesh;
+                public Vector3[] BaseVerts;
+                public Vector3[] WorkVerts;
+                public float[] FingerWeights;
+                public float[] ThumbWeights;
+                public Vector3 LocalFingerDir;
+                public Vector3 LocalPalmUp;
+                public Vector3 LocalThumbSide;
+                public Vector3 KnuckleAxisLocal;
+                public Vector3 KnuckleLineOrigin;
+                public Vector3 ThumbBaseOrigin;
+                public bool Calibrated;
+                public bool CalibratedIsLeft;
+            }
+
+            private readonly List<FingerBoneBinding> _fingerBones = new List<FingerBoneBinding>();
+            private readonly List<BlendShapeBinding> _gripBlendShapes = new List<BlendShapeBinding>();
+            private readonly List<ProceduralHandMeshBinding> _proceduralHandMeshes = new List<ProceduralHandMeshBinding>();
+            private bool _gripRigInitialized = false;
+
+            private float _gripAmount = 0f;
+            private float _releaseOpenPulse = 0f;
+            private bool _wasLocalArmedLastFrame = false;
+            private float _lastAppliedMeshGrip = -999f;
+
             public void CalibrateCustomArmBounds()
             {
                 if (CustomArmInstance == null) return;
+
+                // Prevent Unity from frustum-culling the 1st-person rigged arm when the
+                // Forearm root bone sits near or behind the camera!
+                foreach (var smr in CustomArmInstance.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                {
+                    smr.updateWhenOffscreen = true;
+                }
 
                 Quaternion savedRot = CustomArmInstance.rotation;
                 Vector3 savedPos = CustomArmInstance.position;
@@ -41,8 +93,36 @@ namespace PuckUltimateFrisbeeMod
                 bool hasBounds = false;
                 foreach (var r in CustomArmInstance.GetComponentsInChildren<Renderer>(true))
                 {
-                    if (!hasBounds) { combined = r.bounds; hasBounds = true; }
-                    else combined.Encapsulate(r.bounds);
+                    Bounds rb;
+                    if (r is SkinnedMeshRenderer smr && smr.sharedMesh != null)
+                    {
+                        Mesh baked = new Mesh();
+                        smr.BakeMesh(baked, true);
+                        baked.RecalculateBounds();
+                        Bounds localB = baked.bounds;
+
+                        // BakeMesh(..., true) already includes world scale, so only apply position & rotation
+                        Matrix4x4 toRoot = Matrix4x4.TRS(smr.transform.position, smr.transform.rotation, Vector3.one);
+                        Vector3 c = toRoot.MultiplyPoint3x4(localB.center);
+                        Vector3 e = localB.extents;
+                        Vector3 ax = toRoot.MultiplyVector(new Vector3(e.x, 0f, 0f));
+                        Vector3 ay = toRoot.MultiplyVector(new Vector3(0f, e.y, 0f));
+                        Vector3 az = toRoot.MultiplyVector(new Vector3(0f, 0f, e.z));
+                        Vector3 ext = new Vector3(
+                            Mathf.Abs(ax.x) + Mathf.Abs(ay.x) + Mathf.Abs(az.x),
+                            Mathf.Abs(ax.y) + Mathf.Abs(ay.y) + Mathf.Abs(az.y),
+                            Mathf.Abs(ax.z) + Mathf.Abs(ay.z) + Mathf.Abs(az.z));
+
+                        rb = new Bounds(c, ext * 2f);
+                        UnityEngine.Object.Destroy(baked);
+                    }
+                    else
+                    {
+                        rb = r.bounds;
+                    }
+
+                    if (!hasBounds) { combined = rb; hasBounds = true; }
+                    else combined.Encapsulate(rb);
                 }
 
                 if (hasBounds)
@@ -58,6 +138,398 @@ namespace PuckUltimateFrisbeeMod
                 CustomArmInstance.position = savedPos;
                 CustomArmInstance.rotation = savedRot;
                 CustomArmInstance.localScale = savedScale;
+
+                InitializeGripRig();
+            }
+
+            private void InitializeGripRig()
+            {
+                if (_gripRigInitialized || CustomArmInstance == null) return;
+                _gripRigInitialized = true;
+
+                _fingerBones.Clear();
+                _gripBlendShapes.Clear();
+                _proceduralHandMeshes.Clear();
+
+                // 1. Detect any rigged finger/thumb bones (SkinnedMeshRenderer bones or child transforms)
+                var seenTransforms = new HashSet<Transform>();
+                var candidateTransforms = new List<Transform>();
+
+                foreach (var smr in CustomArmInstance.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                {
+                    if (smr.sharedMesh != null)
+                    {
+                        int shapeCount = smr.sharedMesh.blendShapeCount;
+                        for (int s = 0; s < shapeCount; s++)
+                        {
+                            string sName = smr.sharedMesh.GetBlendShapeName(s).ToLowerInvariant();
+                            if (sName.Contains("grip") || sName.Contains("grab") || sName.Contains("squeeze") ||
+                                sName.Contains("fist") || sName.Contains("curl") || sName.Contains("pinch") ||
+                                sName.Contains("hold") || sName.Contains("close") || sName.Contains("clench"))
+                            {
+                                _gripBlendShapes.Add(new BlendShapeBinding { Renderer = smr, ShapeIndex = s });
+                            }
+                        }
+                    }
+
+                    if (smr.bones != null)
+                    {
+                        for (int b = 0; b < smr.bones.Length; b++)
+                        {
+                            if (smr.bones[b] != null && seenTransforms.Add(smr.bones[b]))
+                                candidateTransforms.Add(smr.bones[b]);
+                        }
+                    }
+                }
+
+                foreach (var t in CustomArmInstance.GetComponentsInChildren<Transform>(true))
+                {
+                    if (t != null && t != CustomArmInstance && seenTransforms.Add(t))
+                        candidateTransforms.Add(t);
+                }
+
+                for (int i = 0; i < candidateTransforms.Count; i++)
+                {
+                    Transform t = candidateTransforms[i];
+                    string lower = t.name.ToLowerInvariant();
+
+                    if (lower.Contains("band") || lower.Contains("wrist") || lower.Contains("palm") ||
+                        lower.Contains("forearm") || lower.Contains("arm") || lower.Contains("elbow") ||
+                        lower.Contains("shoulder") || lower.Contains("end") || lower.Contains("tip") ||
+                        lower.Contains("nub"))
+                    {
+                        continue;
+                    }
+
+                    bool isThumb = lower.Contains("thumb");
+                    bool isIndex = lower.Contains("index") || lower.Contains("pointer");
+                    bool isMiddle = lower.Contains("middle");
+                    bool isRing = lower.Contains("ring");
+                    bool isPinky = lower.Contains("pinky") || lower.Contains("little");
+                    bool isGenericFinger = lower.Contains("finger") || lower.Contains("digit");
+
+                    if (!isThumb && !isIndex && !isMiddle && !isRing && !isPinky && !isGenericFinger)
+                        continue;
+
+                    int segIndex = 1;
+                    if (lower.Contains("3") || lower.Contains("distal")) segIndex = 3;
+                    else if (lower.Contains("2") || lower.Contains("inter")) segIndex = 2;
+
+                    float stagger = 1.0f;
+                    if (isIndex) stagger = 0.85f;
+                    else if (isMiddle) stagger = 0.95f;
+                    else if (isRing) stagger = 1.05f;
+                    else if (isPinky) stagger = 1.15f;
+
+                    Transform childTip = t.childCount > 0 ? t.GetChild(0) : null;
+                    _fingerBones.Add(new FingerBoneBinding
+                    {
+                        Bone = t,
+                        ChildTip = childTip,
+                        RestLocalRot = t.localRotation,
+                        IsThumb = isThumb,
+                        SegmentIndex = segIndex,
+                        FingerStagger = stagger
+                    });
+                }
+
+                // 2. Fallback for static (non-rigged) hand meshes: clone readable MeshFilter(s) for knuckle-hinge finger curl
+                if (_fingerBones.Count == 0 && _gripBlendShapes.Count == 0)
+                {
+                    foreach (var mf in CustomArmInstance.GetComponentsInChildren<MeshFilter>(true))
+                    {
+                        if (mf == null) continue;
+                        if (mf.gameObject.name.IndexOf("Band", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+
+                        Mesh srcMesh = mf.sharedMesh;
+                        if (srcMesh == null || !srcMesh.isReadable || srcMesh.vertexCount < 8) continue;
+
+                        try
+                        {
+                            Mesh runtimeMesh = UnityEngine.Object.Instantiate(srcMesh);
+                            runtimeMesh.name = srcMesh.name + "_GripInstance";
+                            runtimeMesh.MarkDynamic();
+                            mf.sharedMesh = runtimeMesh;
+
+                            Vector3[] baseVerts = runtimeMesh.vertices;
+                            _proceduralHandMeshes.Add(new ProceduralHandMeshBinding
+                            {
+                                Filter = mf,
+                                RuntimeMesh = runtimeMesh,
+                                BaseVerts = baseVerts,
+                                WorkVerts = new Vector3[baseVerts.Length],
+                                FingerWeights = new float[baseVerts.Length],
+                                ThumbWeights = new float[baseVerts.Length],
+                                Calibrated = false
+                            });
+                        }
+                        catch { }
+                    }
+                }
+            }
+
+            private void CalibrateProceduralHandMesh(ProceduralHandMeshBinding b, Vector3 bladeTip, Quaternion aimRot, bool isLeft)
+            {
+                if (b == null || b.Filter == null || b.BaseVerts == null || b.BaseVerts.Length == 0) return;
+
+                Transform mfTrans = b.Filter.transform;
+                Vector3[] verts = b.BaseVerts;
+
+                // Axis along the arm length in this mesh's local space
+                Vector3 axisLocal = (LongestLocalAxis == 0) ? Vector3.right
+                                  : (LongestLocalAxis == 1) ? Vector3.up
+                                  : Vector3.forward;
+
+                float minProj = float.MaxValue;
+                float maxProj = float.MinValue;
+                for (int i = 0; i < verts.Length; i++)
+                {
+                    float p = Vector3.Dot(verts[i], axisLocal);
+                    if (p < minProj) minProj = p;
+                    if (p > maxProj) maxProj = p;
+                }
+
+                float span = Mathf.Max(0.001f, maxProj - minProj);
+                Vector3 minWorld = mfTrans.TransformPoint(axisLocal * minProj);
+                Vector3 maxWorld = mfTrans.TransformPoint(axisLocal * maxProj);
+
+                // Whichever end of the mesh sits closer to bladeTip is guaranteed to be the fingertips!
+                bool maxIsTip = Vector3.SqrMagnitude(maxWorld - bladeTip) <= Vector3.SqrMagnitude(minWorld - bladeTip);
+                b.LocalFingerDir = maxIsTip ? axisLocal : -axisLocal;
+
+                float tipProj = maxIsTip ? maxProj : -minProj;
+                float baseProj = maxIsTip ? minProj : -maxProj;
+
+                // Convert world palm-up (+aimRot.up) and inner thumb side into mesh local space (handles mirroring!)
+                Vector3 worldPalmUp = aimRot * Vector3.up;
+                Vector3 worldThumbSide = aimRot * (isLeft ? Vector3.right : Vector3.left);
+
+                Vector3 localPalmUp = mfTrans.InverseTransformVector(worldPalmUp);
+                localPalmUp = Vector3.ProjectOnPlane(localPalmUp, b.LocalFingerDir);
+                if (localPalmUp.sqrMagnitude < 0.0001f) localPalmUp = Vector3.up;
+                b.LocalPalmUp = localPalmUp.normalized;
+
+                Vector3 localThumbSide = mfTrans.InverseTransformVector(worldThumbSide);
+                localThumbSide = Vector3.ProjectOnPlane(localThumbSide, b.LocalFingerDir);
+                if (localThumbSide.sqrMagnitude < 0.0001f)
+                    localThumbSide = Vector3.Cross(b.LocalPalmUp, b.LocalFingerDir);
+                b.LocalThumbSide = localThumbSide.normalized;
+
+                // Rotating +LocalFingerDir by a POSITIVE angle around KnuckleAxisLocal curls fingers UP toward +LocalPalmUp
+                b.KnuckleAxisLocal = Vector3.Cross(b.LocalFingerDir, b.LocalPalmUp).normalized;
+
+                // Compute distal hand centroid (front 28% of the arm) to locate knuckles & thumb side
+                Vector3 distalSum = Vector3.zero;
+                int distalCount = 0;
+                for (int i = 0; i < verts.Length; i++)
+                {
+                    float u = (Vector3.Dot(verts[i], b.LocalFingerDir) - baseProj) / span;
+                    if (u >= 0.72f)
+                    {
+                        distalSum += verts[i];
+                        distalCount++;
+                    }
+                }
+                Vector3 distalCenter = (distalCount > 0) ? (distalSum / distalCount) : (b.LocalFingerDir * (baseProj + span * 0.85f));
+
+                float maxAbsLat = 0.01f;
+                for (int i = 0; i < verts.Length; i++)
+                {
+                    float u = (Vector3.Dot(verts[i], b.LocalFingerDir) - baseProj) / span;
+                    if (u >= 0.72f)
+                    {
+                        float latAbs = Mathf.Abs(Vector3.Dot(verts[i] - distalCenter, b.LocalThumbSide));
+                        if (latAbs > maxAbsLat) maxAbsLat = latAbs;
+                    }
+                }
+
+                float knuckleProj = baseProj + span * 0.77f;
+                float thumbBaseProj = baseProj + span * 0.68f;
+                float centerProj = Vector3.Dot(distalCenter, b.LocalFingerDir);
+
+                b.KnuckleLineOrigin = distalCenter + b.LocalFingerDir * (knuckleProj - centerProj);
+                b.ThumbBaseOrigin = distalCenter + b.LocalFingerDir * (thumbBaseProj - centerProj) + b.LocalThumbSide * (maxAbsLat * 0.65f);
+
+                for (int i = 0; i < verts.Length; i++)
+                {
+                    Vector3 v = verts[i];
+                    float u = (Vector3.Dot(v, b.LocalFingerDir) - baseProj) / span;
+
+                    if (u < 0.66f)
+                    {
+                        b.FingerWeights[i] = 0f;
+                        b.ThumbWeights[i] = 0f;
+                        continue;
+                    }
+
+                    float latNorm = Vector3.Dot(v - distalCenter, b.LocalThumbSide) / maxAbsLat;
+
+                    // Thumb zone: inner/thumb side between wrist-base and mid-hand
+                    float thumbLatW = Mathf.SmoothStep(0.18f, 0.62f, latNorm);
+                    float thumbAlongW = Mathf.SmoothStep(0.68f, 0.78f, u) * (1f - Mathf.SmoothStep(0.86f, 0.95f, u));
+                    float tw = thumbLatW * thumbAlongW;
+
+                    // Four-finger zone: past the knuckles, smoothly excluding the thumb mask
+                    float fingerAlongW = Mathf.SmoothStep(0.77f, 0.98f, u);
+                    float fw = fingerAlongW * (1f - tw * 0.90f);
+
+                    b.ThumbWeights[i] = tw;
+                    b.FingerWeights[i] = fw;
+                }
+
+                Array.Copy(b.BaseVerts, b.WorkVerts, b.BaseVerts.Length);
+                b.Calibrated = true;
+                b.CalibratedIsLeft = isLeft;
+            }
+
+            private void UpdateGripVisuals(Vector3 bladeTip, Quaternion aimRot, bool isLeft)
+            {
+                if (CustomArmInstance == null) return;
+                if (!_gripRigInitialized) InitializeGripRig();
+
+                float effectiveGrip = _gripAmount - _releaseOpenPulse;
+                float clampedBlendGrip = Mathf.Clamp01(_gripAmount);
+
+                // Tier 1: BlendShapes
+                for (int i = 0; i < _gripBlendShapes.Count; i++)
+                {
+                    var bs = _gripBlendShapes[i];
+                    if (bs.Renderer != null)
+                    {
+                        bs.Renderer.SetBlendShapeWeight(bs.ShapeIndex, clampedBlendGrip * 100f);
+                    }
+                }
+
+                // Tier 2: Rigged Finger/Thumb Bones (per-joint frisbee power grip)
+                if (_fingerBones.Count > 0)
+                {
+                    for (int i = 0; i < _fingerBones.Count; i++)
+                    {
+                        var fb = _fingerBones[i];
+                        if (fb.Bone == null) continue;
+
+                        if (Mathf.Abs(effectiveGrip) < 0.001f)
+                        {
+                            fb.Bone.localRotation = fb.RestLocalRot;
+                            continue;
+                        }
+
+                        float baseDeg;
+                        if (fb.IsThumb)
+                        {
+                            float segScale = (fb.SegmentIndex == 1) ? 0.45f : (fb.SegmentIndex == 2 ? 1.0f : 1.25f);
+                            baseDeg = UltimateVisualTuning.ThumbCurlDeg * segScale;
+                        }
+                        else
+                        {
+                            if (fb.SegmentIndex == 1)
+                                baseDeg = UltimateVisualTuning.FingerKnuckleCurlDeg;
+                            else if (fb.SegmentIndex == 2)
+                                baseDeg = UltimateVisualTuning.FingerMidCurlDeg * fb.FingerStagger;
+                            else
+                                baseDeg = UltimateVisualTuning.FingerTipCurlDeg * fb.FingerStagger;
+                        }
+
+                        float curlDeg = baseDeg * effectiveGrip;
+                        fb.Bone.localRotation = fb.RestLocalRot * Quaternion.Euler(curlDeg, 0f, 0f);
+                    }
+                    return;
+                }
+
+                // Tier 3: Static Mesh Procedural Knuckle-Hinge Finger & Thumb Squeeze
+                if (_proceduralHandMeshes.Count > 0)
+                {
+                    bool anyNeedsCalib = false;
+                    for (int i = 0; i < _proceduralHandMeshes.Count; i++)
+                    {
+                        var pm = _proceduralHandMeshes[i];
+                        if (!pm.Calibrated || pm.CalibratedIsLeft != isLeft)
+                        {
+                            CalibrateProceduralHandMesh(pm, bladeTip, aimRot, isLeft);
+                            anyNeedsCalib = true;
+                        }
+                    }
+
+                    if (!anyNeedsCalib && Mathf.Abs(effectiveGrip - _lastAppliedMeshGrip) < 0.002f)
+                        return;
+
+                    _lastAppliedMeshGrip = effectiveGrip;
+
+                    float pinchLinearScale = NativeModelLength * 0.014f;
+
+                    for (int m = 0; m < _proceduralHandMeshes.Count; m++)
+                    {
+                        var pm = _proceduralHandMeshes[m];
+                        if (pm.RuntimeMesh == null || !pm.Calibrated) continue;
+
+                        Vector3[] baseVerts = pm.BaseVerts;
+                        Vector3[] workVerts = pm.WorkVerts;
+                        float[] fwArr = pm.FingerWeights;
+                        float[] twArr = pm.ThumbWeights;
+
+                        if (Mathf.Abs(effectiveGrip) < 0.002f)
+                        {
+                            Array.Copy(baseVerts, workVerts, baseVerts.Length);
+                        }
+                        else
+                        {
+                            Vector3 knuckleAxis = pm.KnuckleAxisLocal;
+                            Vector3 knuckleOrigin = pm.KnuckleLineOrigin;
+                            Vector3 thumbOrigin = pm.ThumbBaseOrigin;
+                            Vector3 palmUp = pm.LocalPalmUp;
+                            Vector3 thumbSide = pm.LocalThumbSide;
+
+                            for (int i = 0; i < baseVerts.Length; i++)
+                            {
+                                float fw = fwArr[i];
+                                float tw = twArr[i];
+
+                                if (fw <= 0.001f && tw <= 0.001f)
+                                {
+                                    workVerts[i] = baseVerts[i];
+                                    continue;
+                                }
+
+                                Vector3 v = baseVerts[i];
+
+                                if (fw > 0.001f)
+                                {
+                                    // Hinge around the knuckle line so fingers curl upward/inward around the rim
+                                    float latCoord = Vector3.Dot(v - knuckleOrigin, knuckleAxis);
+                                    Vector3 pivot = knuckleOrigin + knuckleAxis * latCoord;
+                                    Quaternion curlRot = Quaternion.AngleAxis(32f * effectiveGrip * fw, knuckleAxis);
+                                    v = pivot + curlRot * (v - pivot);
+                                    v += palmUp * (pinchLinearScale * effectiveGrip * fw);
+                                }
+
+                                if (tw > 0.001f)
+                                {
+                                    // Press thumb downward onto the top of the disc & slightly inward toward palm
+                                    Quaternion thumbRot = Quaternion.AngleAxis(-22f * effectiveGrip * tw, knuckleAxis);
+                                    v = thumbOrigin + thumbRot * (v - thumbOrigin);
+                                    v -= thumbSide * (pinchLinearScale * 0.85f * effectiveGrip * tw);
+                                }
+
+                                workVerts[i] = v;
+                            }
+                        }
+
+                        pm.RuntimeMesh.vertices = workVerts;
+                        pm.RuntimeMesh.RecalculateNormals();
+                    }
+                }
+            }
+
+            private void OnDestroy()
+            {
+                for (int i = 0; i < _proceduralHandMeshes.Count; i++)
+                {
+                    if (_proceduralHandMeshes[i].RuntimeMesh != null)
+                    {
+                        UnityEngine.Object.Destroy(_proceduralHandMeshes[i].RuntimeMesh);
+                    }
+                }
+                _proceduralHandMeshes.Clear();
             }
 
             private PlayerTeam _appliedBandTeam = PlayerTeam.None;
@@ -85,7 +557,6 @@ namespace PuckUltimateFrisbeeMod
                         Material mat = mats[i];
                         if (mat == null) continue;
 
-                        // Match either the material name ("Stylized_Band_Mat") or the "Band" child mesh
                         if (isBandObject || mat.name.IndexOf("Stylized_Band_Mat", StringComparison.OrdinalIgnoreCase) >= 0)
                         {
                             if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", bandColor);
@@ -120,9 +591,6 @@ namespace PuckUltimateFrisbeeMod
                     UpdateWristbandTeamColor(UltimateRulesManager.GetTeam(ownerPlayer));
                 }
 
-                // If the full-body Ultimate Athlete rig is active on this player,
-                // ONLY show this floating 1st-person arm for the LocalPlayer!
-                // (Remote players use their rigged body's IK arm instead so they don't have 3 arms!)
                 bool hasFullBodyRig = UltimateAssetLoader.CustomPlayerPrefab != null &&
                                     ownerPlayer != null &&
                                     ownerPlayer.PlayerBody != null &&
@@ -139,6 +607,40 @@ namespace PuckUltimateFrisbeeMod
 
                 bool isLeft = ownerPlayer != null && ownerPlayer.Handedness != null && ownerPlayer.Handedness.Value == PlayerHandedness.Left;
 
+                // --- Smooth LMB Grip-Squeeze & Release-Snap Animation State ---
+                bool isLocalOwner = ownerPlayer != null && ownerPlayer.IsLocalPlayer;
+                bool isLocalHolding = isLocalOwner && UltimateLocalThrowTelemetry.IsHoldingDisc;
+                bool isLocalArmed = isLocalHolding && UltimateLocalThrowTelemetry.IsArmed;
+
+                if (_wasLocalArmedLastFrame && !isLocalArmed)
+                {
+                    // Brief tactile open-hand release snap when LMB is released
+                    _releaseOpenPulse = 0.28f;
+                }
+                _wasLocalArmedLastFrame = isLocalArmed;
+
+                float dt = Mathf.Max(0.0001f, Time.deltaTime);
+                if (_releaseOpenPulse > 0f)
+                {
+                    _releaseOpenPulse = Mathf.MoveTowards(_releaseOpenPulse, 0f, dt * 1.9f);
+                }
+
+                float targetGrip = 0f;
+                if (isLocalArmed)
+                {
+                    // Tight finger squeeze while LMB is held, intensifying slightly with throw power
+                    targetGrip = Mathf.Lerp(0.88f, 1.0f, UltimateLocalThrowTelemetry.Power01);
+                }
+                else if (isLocalHolding)
+                {
+                    // Light relaxed resting hold before squeezing LMB
+                    targetGrip = 0.15f;
+                }
+
+                float gripSpeed = (targetGrip > _gripAmount) ? 16f : 12f;
+                _gripAmount = Mathf.Lerp(_gripAmount, targetGrip, 1f - Mathf.Exp(-dt * gripSpeed));
+                if (Mathf.Abs(_gripAmount - targetGrip) < 0.001f) _gripAmount = targetGrip;
+
                 Vector3 bladeTip = UltimateRulesManager.GetHandWorldPosition(Stick, out Vector3 shaftStart, out Vector3 shaftDir);
                 float armSpanDistance = Mathf.Clamp(Vector3.Distance(bladeTip, shaftStart), 0.45f, 1.35f);
 
@@ -146,11 +648,18 @@ namespace PuckUltimateFrisbeeMod
                 float wristRoll = Stick.BladeAngle * UltimateVisualTuning.WristRollMultiplier;
                 Quaternion aimRot = lookRot * Quaternion.Euler(0f, 0f, wristRoll);
 
+                // Subtle wrist-tighten & tuck into the disc rim while squeezing LMB
+                float squeezeVisual = Mathf.Clamp01((_gripAmount - 0.15f) / 0.85f);
+                Quaternion gripWristNudge = Quaternion.Euler(
+                    (1.8f * squeezeVisual) - (2.5f * _releaseOpenPulse),
+                    0f,
+                    (isLeft ? -2.2f : 2.2f) * squeezeVisual);
+                Vector3 gripPosNudge = new Vector3(isLeft ? 0.004f : -0.004f, -0.004f, 0.008f) * squeezeVisual;
+
                 if (CustomArmInstance != null)
                 {
-                    Quaternion finalRot = aimRot * Quaternion.Euler(UltimateVisualTuning.ArmRotationOffset);
+                    Quaternion finalRot = aimRot * gripWristNudge * Quaternion.Euler(UltimateVisualTuning.ArmRotationOffset);
 
-                    // Scale the arm length dynamically with the actual shoulder-to-hand span so it never looks like a floating stub!
                     float targetWorldLen = armSpanDistance * UltimateVisualTuning.ArmLengthMultiplier * 1.45f;
                     float lengthScale = targetWorldLen / Mathf.Max(0.1f, NativeModelLength);
                     float widthScale = (1.15f / Mathf.Max(0.1f, NativeModelLength)) * 0.55f * UltimateVisualTuning.ArmThicknessMultiplier;
@@ -167,9 +676,11 @@ namespace PuckUltimateFrisbeeMod
 
                     Vector3 worldCenterOffset = finalRot * Vector3.Scale(NativeModelCenterOffset, scaleVec);
 
-                    // Position the arm so the hand is at bladeTip and the forearm stretches back to the shoulder
-                    Vector3 desiredCenterPos = bladeTip - (shaftDir * (targetWorldLen * 0.35f)) + (aimRot * UltimateVisualTuning.ArmPositionOffset);
+                    Vector3 desiredCenterPos = bladeTip - (shaftDir * (targetWorldLen * 0.35f)) + (aimRot * (UltimateVisualTuning.ArmPositionOffset + gripPosNudge));
                     CustomArmInstance.position = desiredCenterPos - worldCenterOffset;
+
+                    // Apply finger-squeeze deformation/curl after the arm transform is placed in world space
+                    UpdateGripVisuals(bladeTip, aimRot, isLeft);
                 }
                 else if (ProceduralArmCylinder != null && ProceduralHandPalm != null)
                 {
@@ -177,9 +688,12 @@ namespace PuckUltimateFrisbeeMod
                     ProceduralArmCylinder.rotation = aimRot * Quaternion.Euler(90f, 0f, 0f);
                     ProceduralArmCylinder.localScale = new Vector3(0.11f, armSpanDistance * 0.45f, 0.11f);
 
-                    ProceduralHandPalm.position = bladeTip;
-                    ProceduralHandPalm.rotation = aimRot;
-                    ProceduralHandPalm.localScale = new Vector3(0.22f, 0.08f, 0.26f);
+                    ProceduralHandPalm.position = bladeTip + (aimRot * gripPosNudge);
+                    ProceduralHandPalm.rotation = aimRot * gripWristNudge;
+                    ProceduralHandPalm.localScale = new Vector3(
+                        0.22f * (1f - 0.10f * squeezeVisual),
+                        0.08f * (1f - 0.22f * squeezeVisual),
+                        0.26f * (1f - 0.14f * squeezeVisual));
                 }
             }
         }
@@ -439,7 +953,7 @@ namespace PuckUltimateFrisbeeMod
             {
                 if (!_showTunerGUI) return;
 
-                GUI.Box(new Rect(20, 120, 430, 390), "ULTIMATE VISUAL TUNER (F8 to Hide)");
+                GUI.Box(new Rect(20, 120, 430, 600), "ULTIMATE VISUAL TUNER (F8 to Hide)");
                 int y = 148;
 
                 GUI.Label(new Rect(35, y, 390, 22), "Keys: Arrows = X/Z | I/K (PgUp/Dn) = Y Height | [ / ] = Pitch");
@@ -488,6 +1002,36 @@ namespace PuckUltimateFrisbeeMod
                 GUI.Label(new Rect(35, y, 165, 20), $"Arm Thickness: {UltimateVisualTuning.ArmThicknessMultiplier:F2}");
                 UltimateVisualTuning.ArmThicknessMultiplier = GUI.HorizontalSlider(new Rect(205, y + 4, 215, 20), UltimateVisualTuning.ArmThicknessMultiplier, 0.5f, 2.5f);
                 y += 28;
+
+                Vector3 armRot = UltimateVisualTuning.ArmRotationOffset;
+                GUI.Label(new Rect(35, y, 165, 20), $"Arm Rot X: {armRot.x:F1}°");
+                armRot.x = GUI.HorizontalSlider(new Rect(205, y + 4, 215, 20), armRot.x, -180f, 180f);
+                y += 24;
+
+                GUI.Label(new Rect(35, y, 165, 20), $"Arm Rot Y: {armRot.y:F1}°");
+                armRot.y = GUI.HorizontalSlider(new Rect(205, y + 4, 215, 20), armRot.y, -180f, 180f);
+                y += 24;
+
+                GUI.Label(new Rect(35, y, 165, 20), $"Arm Rot Z: {armRot.z:F1}°");
+                armRot.z = GUI.HorizontalSlider(new Rect(205, y + 4, 215, 20), armRot.z, -180f, 180f);
+                UltimateVisualTuning.ArmRotationOffset = armRot;
+                y += 24;
+
+                GUI.Label(new Rect(35, y, 165, 20), $"Knuckle _1: {UltimateVisualTuning.FingerKnuckleCurlDeg:F1}°");
+                UltimateVisualTuning.FingerKnuckleCurlDeg = GUI.HorizontalSlider(new Rect(205, y + 4, 215, 20), UltimateVisualTuning.FingerKnuckleCurlDeg, -25f, 35f);
+                y += 24;
+
+                GUI.Label(new Rect(35, y, 165, 20), $"Mid Joint _2: {UltimateVisualTuning.FingerMidCurlDeg:F1}°");
+                UltimateVisualTuning.FingerMidCurlDeg = GUI.HorizontalSlider(new Rect(205, y + 4, 215, 20), UltimateVisualTuning.FingerMidCurlDeg, -15f, 55f);
+                y += 24;
+
+                GUI.Label(new Rect(35, y, 165, 20), $"Tip Joint _3: {UltimateVisualTuning.FingerTipCurlDeg:F1}°");
+                UltimateVisualTuning.FingerTipCurlDeg = GUI.HorizontalSlider(new Rect(205, y + 4, 215, 20), UltimateVisualTuning.FingerTipCurlDeg, -15f, 65f);
+                y += 24;
+
+                GUI.Label(new Rect(35, y, 165, 20), $"Thumb Curl: {UltimateVisualTuning.ThumbCurlDeg:F1}°");
+                UltimateVisualTuning.ThumbCurlDeg = GUI.HorizontalSlider(new Rect(205, y + 4, 215, 20), UltimateVisualTuning.ThumbCurlDeg, -30f, 35f);
+                y += 24;
 
                 string codeSnippet = $"HReach={UltimateVisualTuning.ArmHorizontalCompression:F2}f | MaxH={UltimateVisualTuning.ArmMaxHorizontalReach:F2}f | VMult={UltimateVisualTuning.ArmVerticalMultiplier:F2}f | ArmLen={UltimateVisualTuning.ArmLengthMultiplier:F2}f";
                 GUI.TextField(new Rect(35, y, 395, 22), codeSnippet);
@@ -605,7 +1149,7 @@ namespace PuckUltimateFrisbeeMod
                 UpdateGroundShadow(true);
             }
             
-            // --- NATURAL STRAIGHT-DOWN CIRCULAR SHADOW ---
+        // --- NATURAL STRAIGHT-DOWN CIRCULAR SHADOW ---
         private static Texture2D _sharedShadowTex;
         private static Mesh _sharedShadowMesh;
 

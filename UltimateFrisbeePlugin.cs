@@ -107,7 +107,7 @@ namespace PuckUltimateFrisbeeMod
     // =========================================================================
     public static class UltimateVisualTuning
     {
-        public static Vector3 ArmRotationOffset = new Vector3(180f, 180f, -0.1f);
+        public static Vector3 ArmRotationOffset = new Vector3(-90f, 180f, -0.1f);
         public static Vector3 ArmPositionOffset = new Vector3(0f, 0f, -0.12f);
         public static float ArmThicknessMultiplier = 1.0f;
         public static float ArmLengthMultiplier = 0.58f;
@@ -117,6 +117,12 @@ namespace PuckUltimateFrisbeeMod
         public static float ArmHorizontalCompression = 0.68f; // Pulls horizontal poke-check reach closer to body
         public static float ArmMaxHorizontalReach = 1.05f;    // Max horizontal distance from shoulder
         public static float ArmVerticalMultiplier = 1.25f;    // Amplifies vertical reach so you can sky high discs & throw Hammers!
+
+        // First-person finger grip curl angles (degrees per joint when LMB is held)
+        public static float FingerKnuckleCurlDeg = 19.9f; // _1 (knuckle): stays flat/slightly under flight plate
+        public static float FingerMidCurlDeg = 23.3f;     // _2 (middle joint): curves under rim
+        public static float FingerTipCurlDeg = 27.5f;     // _3 (fingertip): hooks inner rim lip
+        public static float ThumbCurlDeg = 10.0f;         // Thumb clamp onto top of disc
 
         // Legacy alias so any existing code referencing ArmReachCompression compiles cleanly
         public static float ArmReachCompression
