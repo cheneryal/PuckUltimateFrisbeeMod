@@ -187,6 +187,11 @@ namespace PuckUltimateFrisbeeMod
                 ulong spawnClientId = __instance.Player != null ? __instance.Player.OwnerClientId : __instance.OwnerClientId;
                 UltimateNetworkSync.ServerSyncActiveHoldersToClient(spawnClientId);
                 UltimateAppearanceManager.ServerSendAllAppearancesToClient(spawnClientId);
+                if (__instance.Player != null && __instance.Rigidbody != null)
+                {
+                    UltimateDiveMod.DefaultBodyConstraints[__instance.Player.NetworkObjectId] = __instance.Rigidbody.constraints;
+                    UltimateDiveMod.CaptureHealthyUprightState(__instance);
+                }
             }
 
             if (!UltimateFrisbeePlugin.IsHeadlessServer)
@@ -1155,6 +1160,101 @@ namespace PuckUltimateFrisbeeMod
 
         internal static readonly Dictionary<ulong, float> DiveStartedAt = new Dictionary<ulong, float>();
         internal static readonly HashSet<ulong> DiveToggled = new HashSet<ulong>();
+        internal static readonly Dictionary<ulong, RigidbodyConstraints> PreDiveConstraints = new Dictionary<ulong, RigidbodyConstraints>();
+        internal static readonly Dictionary<ulong, float> InstantRecoverLockUntil = new Dictionary<ulong, float>();
+        internal static readonly Dictionary<ulong, RigidbodyConstraints> DefaultBodyConstraints = new Dictionary<ulong, RigidbodyConstraints>();
+        internal struct ComponentSnapshot
+        {
+            public Behaviour Component;
+            public bool Enabled;
+            public Dictionary<FieldInfo, object> Fields;
+        }
+
+        internal static readonly Dictionary<ulong, List<ComponentSnapshot>> HealthyUprightSnapshots =
+            new Dictionary<ulong, List<ComponentSnapshot>>();
+
+        public static void CaptureHealthyUprightState(PlayerBody body)
+        {
+            if (body == null || body.Player == null) return;
+            ulong id = body.Player.NetworkObjectId;
+
+            var snapshots = new List<ComponentSnapshot>();
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+            foreach (var comp in body.GetComponentsInChildren<Behaviour>(true))
+            {
+                if (comp == null) continue;
+                string typeName = comp.GetType().Name;
+                if (typeName != "KeepUpright" && typeName != "Hover" && typeName != "VelocityLean")
+                    continue;
+
+                var fieldMap = new Dictionary<FieldInfo, object>();
+                foreach (var fi in comp.GetType().GetFields(flags))
+                {
+                    if (fi.IsInitOnly || fi.IsLiteral) continue;
+                    if (fi.FieldType == typeof(bool) || fi.FieldType == typeof(float))
+                    {
+                        try { fieldMap[fi] = fi.GetValue(comp); } catch { }
+                    }
+                }
+
+                snapshots.Add(new ComponentSnapshot
+                {
+                    Component = comp,
+                    Enabled = comp.enabled,
+                    Fields = fieldMap
+                });
+            }
+
+            if (snapshots.Count > 0)
+            {
+                HealthyUprightSnapshots[id] = snapshots;
+            }
+        }
+
+        public static void RestoreHealthyUprightState(PlayerBody body, bool logDiffs = false)
+        {
+            if (body == null || body.Player == null) return;
+            ulong id = body.Player.NetworkObjectId;
+
+            if (!HealthyUprightSnapshots.TryGetValue(id, out var snapshots)) return;
+
+            var diffs = logDiffs ? new List<string>() : null;
+
+            for (int i = 0; i < snapshots.Count; i++)
+            {
+                var snap = snapshots[i];
+                if (snap.Component == null) continue;
+
+                if (logDiffs && snap.Component.enabled != snap.Enabled)
+                {
+                    diffs.Add($"{snap.Component.GetType().Name}.enabled: {snap.Component.enabled}->{snap.Enabled}");
+                }
+                snap.Component.enabled = snap.Enabled;
+
+                foreach (var kvp in snap.Fields)
+                {
+                    try
+                    {
+                        if (logDiffs)
+                        {
+                            object curVal = kvp.Key.GetValue(snap.Component);
+                            if (!Equals(curVal, kvp.Value))
+                            {
+                                diffs.Add($"{snap.Component.GetType().Name}.{kvp.Key.Name}: {curVal}->{kvp.Value}");
+                            }
+                        }
+                        kvp.Key.SetValue(snap.Component, kvp.Value);
+                    }
+                    catch { }
+                }
+            }
+
+            if (logDiffs && diffs.Count > 0)
+            {
+                UltimateFrisbeePlugin.ModLogger.Info($"[DiveRecoverDiff] {string.Join(" | ", diffs)}");
+            }
+        }
 
         // --- Q/E STRAFING, SKY-JUMP & LMB THROW CLUTCH STATES ---
         internal static readonly Dictionary<ulong, sbyte> ClientStrafeState = new Dictionary<ulong, sbyte>();
@@ -1197,6 +1297,10 @@ namespace PuckUltimateFrisbeeMod
             LastCrouchTime.Clear();
             LastSkyJumpTime.Clear();
             WasJumpingLastTick.Clear();
+            PreDiveConstraints.Clear();
+            InstantRecoverLockUntil.Clear();
+            DefaultBodyConstraints.Clear();
+            HealthyUprightSnapshots.Clear();
             UltimateKeybindReader.ResetCache();
             UltimateDiscTrackSuppressor.RestoreDisabledActions();
             UltimateLocalThrowTelemetry.ResetHoldingState();
@@ -1434,6 +1538,17 @@ namespace PuckUltimateFrisbeeMod
             if (dir == Vector3.zero) dir = body.transform.forward;
             dir.Normalize();
 
+            PreDiveConstraints[id] = body.Rigidbody.constraints;
+            var uprightComps = new List<Behaviour>();
+            foreach (var b in body.GetComponentsInChildren<Behaviour>(true))
+            {
+                if (b == null || !b.enabled) continue;
+                string tn = b.GetType().Name.ToLowerInvariant();
+                if (tn.Contains("upright") || tn.Contains("balance") || tn.Contains("hover") || tn.Contains("keep"))
+                {
+                    uprightComps.Add(b);
+                }
+            }
             body.Rigidbody.constraints &= ~(RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationZ);
             body.Rigidbody.AddForce(dir * DiveVelocity, ForceMode.VelocityChange);
             body.Rigidbody.AddTorque(Vector3.Cross(Vector3.up, dir).normalized * DiveTorque, ForceMode.VelocityChange);
@@ -1447,6 +1562,92 @@ namespace PuckUltimateFrisbeeMod
             var id = player.NetworkObjectId;
             DiveToggled.Remove(id);
             DiveStartedAt.Remove(id);
+        }
+
+        public static void ServerInstantRecoverUpright(Player player)
+        {
+            if (player == null || player.PlayerBody == null) return;
+            var body = player.PlayerBody;
+            var rb = body.Rigidbody;
+            var id = player.NetworkObjectId;
+
+            // Set lock FIRST so PlayerBody.OnFall() is immediately blocked
+            InstantRecoverLockUntil[id] = Time.time + 0.85f;
+
+            ClearDiveState(player);
+            PlayerBody_DiveAutoClearAndDrag_Patch.PostDiveStabilizeUntil.Remove(id);
+
+            Vector3 pos = body.transform.position;
+            Vector3 groundedPos = new Vector3(pos.x, 0.25f, pos.z);
+
+            Vector3 flatFwd = Vector3.ProjectOnPlane(body.transform.forward, Vector3.up);
+            if (flatFwd.sqrMagnitude < 0.08f)
+            {
+                flatFwd = Vector3.ProjectOnPlane(body.transform.up, Vector3.up);
+            }
+            if (flatFwd.sqrMagnitude < 0.001f)
+            {
+                flatFwd = Vector3.forward;
+            }
+            Quaternion uprightRot = Quaternion.LookRotation(flatFwd.normalized, Vector3.up);
+
+            if (rb != null)
+            {
+                rb.constraints |= (RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationZ);
+                rb.linearVelocity = Vector3.zero;
+                rb.angularVelocity = Vector3.zero;
+            }
+
+            // Teleport upright FIRST so IsUpright is true before calling OnStandUp()
+            body.Server_Teleport(groundedPos, uprightRot);
+
+            if (rb != null)
+            {
+                rb.position = groundedPos;
+                rb.rotation = uprightRot;
+                rb.linearVelocity = Vector3.zero;
+                rb.angularVelocity = Vector3.zero;
+            }
+
+            if (body.Stamina != null && body.Stamina.Value < 0.25f)
+            {
+                body.Stamina.Value = 0.25f;
+            }
+
+            if (body.HasFallen != null)
+            {
+                body.HasFallen.Value = false;
+            }
+
+            RestoreHealthyUprightState(body, logDiffs: true);
+            PlayerBody_DiveAutoClearAndDrag_Patch.TryInvokeNativeRecover(body);
+        }
+
+        private static void LogPlayerBodyDiagnostics(PlayerBody body)
+        {
+            try
+            {
+                var comps = body.GetComponentsInChildren<Component>(true)
+                    .Where(c => c != null)
+                    .Select(c => c.GetType().Name)
+                    .Distinct();
+                var methods = typeof(PlayerBody)
+                    .GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                    .Where(m =>
+                    {
+                        string n = m.Name.ToLowerInvariant();
+                        return n.Contains("fall") || n.Contains("stand") || n.Contains("recover") ||
+                            n.Contains("balance") || n.Contains("upright") || n.Contains("freeze");
+                    })
+                    .Select(m => $"{m.Name}({m.GetParameters().Length})");
+                var defC = body.Player != null && DefaultBodyConstraints.TryGetValue(body.Player.NetworkObjectId, out var defaultC)
+                ? defaultC.ToString() : "UNKNOWN";
+
+                UltimateFrisbeePlugin.ModLogger.Info(
+                    $"[DiveDiag] DefaultConstraints={defC} | CurConstraints={body.Rigidbody?.constraints} | " +
+                    $"Comps=[{string.Join(", ", comps)}] | Methods=[{string.Join(", ", methods)}]");
+            }
+            catch { }
         }
 
         public static bool IsPlayerDiving(Player player)
@@ -1778,6 +1979,14 @@ namespace PuckUltimateFrisbeeMod
         internal static readonly Dictionary<ulong, float> PostDiveStabilizeUntil = new Dictionary<ulong, float>();
         internal static readonly Dictionary<ulong, Skate[]> CachedSkates = new Dictionary<ulong, Skate[]>();
 
+        internal static void TryInvokeNativeRecover(PlayerBody body)
+        {
+            if (body != null && _recoverMethod != null && _recoverMethod.GetParameters().Length == 0)
+            {
+                try { _recoverMethod.Invoke(body, null); } catch { }
+            }
+        }
+
         private static void SetPlayerSkateTraction(ulong id, PlayerBody body, float tractionValue)
         {
             if (_skateTractionField == null || body == null) return;
@@ -1800,6 +2009,64 @@ namespace PuckUltimateFrisbeeMod
             if (player == null) return;
             var id = player.NetworkObjectId;
             Rigidbody rb = __instance.Rigidbody;
+            bool isHoldingDisc = UltimateNetworkSync.IsPlayerHoldingAnyDisc(player.OwnerClientId);
+
+            // -----------------------------------------------------------------
+            // 00. INSTANT DIVE-CATCH UPRIGHT HOLD (prevents tipping back over)
+            // -----------------------------------------------------------------
+            if (UltimateDiveMod.InstantRecoverLockUntil.TryGetValue(id, out float recoverLockUntil))
+            {
+                bool keepLocked = (Time.time < recoverLockUntil) || isHoldingDisc;
+                if (keepLocked && rb != null)
+                {
+                    if (__instance.HasFallen != null && __instance.HasFallen.Value)
+                    {
+                        __instance.HasFallen.Value = false;
+                    }
+
+                    rb.constraints |= (RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationZ);
+
+                    Vector3 av = rb.angularVelocity;
+                    rb.angularVelocity = new Vector3(0f, av.y, 0f);
+
+                    Vector3 flatFwd = Vector3.ProjectOnPlane(__instance.transform.forward, Vector3.up);
+                    if (flatFwd.sqrMagnitude > 0.001f)
+                    {
+                        Quaternion upright = Quaternion.LookRotation(flatFwd.normalized, Vector3.up);
+                        rb.rotation = upright;
+                        __instance.transform.rotation = upright;
+                    }
+                }
+                else
+                {
+                    UltimateDiveMod.InstantRecoverLockUntil.Remove(id);
+                    if (__instance.HasFallen != null && __instance.HasFallen.Value)
+                    {
+                        __instance.HasFallen.Value = false;
+                    }
+
+                    // Wipe out any delayed OnFall tween effects before unlocking X/Z rotation
+                    UltimateDiveMod.RestoreHealthyUprightState(__instance, logDiffs: true);
+                    TryInvokeNativeRecover(__instance);
+
+                    if (rb != null)
+                    {
+                        RigidbodyConstraints restoreConstraints = UltimateDiveMod.DefaultBodyConstraints.TryGetValue(id, out var defC)
+                            ? defC
+                            : (UltimateDiveMod.PreDiveConstraints.TryGetValue(id, out var preC) ? preC : RigidbodyConstraints.None);
+
+                        if ((restoreConstraints & RigidbodyConstraints.FreezeRotationX) == 0)
+                            rb.constraints &= ~RigidbodyConstraints.FreezeRotationX;
+                        if ((restoreConstraints & RigidbodyConstraints.FreezeRotationZ) == 0)
+                            rb.constraints &= ~RigidbodyConstraints.FreezeRotationZ;
+
+                        Vector3 av = rb.angularVelocity;
+                        rb.angularVelocity = new Vector3(0f, av.y, 0f);
+
+                        UltimateDiveMod.PreDiveConstraints.Remove(id);
+                    }
+                }
+            }
 
             // -----------------------------------------------------------------
             // 0. POST-DIVE ANGULAR DAMPING
@@ -1810,7 +2077,7 @@ namespace PuckUltimateFrisbeeMod
                 {
                     rb.constraints &= ~(RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationZ);
                     Vector3 av = rb.angularVelocity;
-                    rb.angularVelocity = new Vector3(av.x * 0.25f, av.y, av.z * 0.25f);
+                    rb.angularVelocity = new Vector3(av.x * 0.55f, av.y, av.z * 0.55f);
                 }
                 else
                 {
@@ -1818,7 +2085,6 @@ namespace PuckUltimateFrisbeeMod
                 }
             }
 
-            bool isHoldingDisc = UltimateNetworkSync.IsPlayerHoldingAnyDisc(player.OwnerClientId);
             bool isDiving = UltimateDiveMod.DiveToggled.Contains(id);
             bool isSprinting = __instance.IsSprinting != null && __instance.IsSprinting.Value;
             bool hasFallen = __instance.HasFallen != null && __instance.HasFallen.Value;
@@ -1997,7 +2263,7 @@ namespace PuckUltimateFrisbeeMod
 
             float elapsed = Time.time - t0;
 
-            if (rb != null && hasFallen && elapsed < 1.35f)
+            if (rb != null && hasFallen && elapsed < 1.05f) // was 1.35f
             {
                 Vector3 angVel = rb.angularVelocity;
                 rb.angularVelocity = new Vector3(angVel.x * 0.85f, angVel.y * 0.25f, angVel.z * 0.25f);
@@ -2014,19 +2280,16 @@ namespace PuckUltimateFrisbeeMod
             if (elapsed < UltimateDiveMod.DiveAutoClearIfNoFallSeconds) return;
 
             float horizSpeed = rb != null ? new Vector2(rb.linearVelocity.x, rb.linearVelocity.z).magnitude : 0f;
-            bool shouldRecover = (elapsed >= 1.45f) || (elapsed >= 1.15f && horizSpeed < 1.0f);
+            bool shouldRecover = (elapsed >= 1.15f) || (elapsed >= 0.85f && horizSpeed < 1.35f); // was 1.45f / 1.15f / 1.0f
 
             if (hasFallen && shouldRecover)
             {
-                if (_recoverMethod != null && _recoverMethod.GetParameters().Length == 0)
-                {
-                    try { _recoverMethod.Invoke(__instance, null); } catch { }
-                }
+                TryInvokeNativeRecover(__instance);
 
                 if (__instance.HasFallen != null) __instance.HasFallen.Value = false;
                 if (rb != null) rb.angularVelocity = Vector3.zero;
 
-                PostDiveStabilizeUntil[id] = Time.time + 0.40f;
+                PostDiveStabilizeUntil[id] = Time.time + 0.22f; // was 0.40f
                 UltimateDiveMod.ClearDiveState(player);
                 return;
             }
@@ -2059,6 +2322,10 @@ namespace PuckUltimateFrisbeeMod
             UltimateDiveMod.LastSkyJumpTime.Remove(id);
             UltimateDiveMod.LastGroundedTime.Remove(id);
             UltimateDiveMod.WasJumpingLastTick.Remove(id);
+            UltimateDiveMod.PreDiveConstraints.Remove(id);
+            UltimateDiveMod.InstantRecoverLockUntil.Remove(id);
+            UltimateDiveMod.DefaultBodyConstraints.Remove(id);
+            UltimateDiveMod.HealthyUprightSnapshots.Remove(id);
             PlayerBody_DiveAutoClearAndDrag_Patch.CachedSkates.Remove(id);
         }
     }
@@ -2076,6 +2343,20 @@ namespace PuckUltimateFrisbeeMod
                 Level_GrassStadiumSetup_Patch.ApplyCameraLongDistanceSettings(cam);
             }
             Level_GrassStadiumSetup_Patch.ExtendAllCamerasDrawDistance();
+        }
+    }
+    [HarmonyPatch(typeof(PlayerBody), "OnFall")]
+    public static class PlayerBody_BlockFallAfterDiveCatch_Patch
+    {
+        [HarmonyPrefix]
+        public static bool Prefix(PlayerBody __instance)
+        {
+            if (!NetworkRoles.IsServer || __instance == null || __instance.Player == null) return true;
+            if (UltimateDiveMod.InstantRecoverLockUntil.ContainsKey(__instance.Player.NetworkObjectId))
+            {
+                return false;
+            }
+            return true;
         }
     }
 }

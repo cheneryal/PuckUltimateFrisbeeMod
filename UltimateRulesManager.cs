@@ -3085,9 +3085,35 @@ namespace PuckUltimateFrisbeeMod
             }
             tracker.OnCatchOrPickup(catcher);
 
+            
+
+            bool wasDivingCatch = UltimateDiveMod.IsPlayerDiving(catcher) ||
+                      (catcher.PlayerBody.HasFallen != null && catcher.PlayerBody.HasFallen.Value);
+
+            if (wasDivingCatch)
+            {
+                // Reward layout catches by instantly grounding and standing the player upright
+                UltimateDiveMod.ServerInstantRecoverUpright(catcher);
+            }
+
             Rigidbody catcherRb = catcher.PlayerBody.Rigidbody;
             Vector3 currentVel = catcherRb != null ? catcherRb.linearVelocity : Vector3.zero;
             float horizSpeed = new Vector2(currentVel.x, currentVel.z).magnitude;
+
+            if (wasInFlight && !wasDivingCatch && horizSpeed > 0.65f)
+            {
+                UltimateRulesManager.IsHolderPivotLocked = false;
+                UltimateRulesManager.ClearPivotAnchor(catcher.OwnerClientId);
+                if (catcherRb != null)
+                {
+                    catcherRb.linearVelocity = new Vector3(currentVel.x * 0.85f, currentVel.y, currentVel.z * 0.85f);
+                }
+            }
+            else
+            {
+                UltimateRulesManager.IsHolderPivotLocked = true;
+                EstablishPivotAfterMomentumStop(catcher, UltimateRulesManager.IsWarmup);
+            }
 
             if (wasInFlight && horizSpeed > 0.65f)
             {
