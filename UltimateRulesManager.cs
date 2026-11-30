@@ -1284,6 +1284,7 @@ namespace PuckUltimateFrisbeeMod
                 UltimateWindManager.ServerFixedUpdate();
             }
 
+
             bool isWarmup = UltimateRulesManager.IsWarmup;
             var ds = UltimateRulesManager.GetDiscState(__instance);
 
@@ -1375,6 +1376,26 @@ namespace PuckUltimateFrisbeeMod
                                 UltimateRulesManager.CatchMomentumDecelRate * Time.fixedDeltaTime
                             );
                             bodyRb.linearVelocity = new Vector3(newHorizVel.x, bodyVel.y, newHorizVel.z);
+
+                            Vector3 angVel = bodyRb.angularVelocity;
+                            bodyRb.angularVelocity = new Vector3(0f, angVel.y, 0f);
+                        }
+                        bool stillCarryingMomentum =
+                            (holdTime < UltimateRulesManager.CatchMomentumGraceDuration && horizSpeed > 0.45f) ||
+                            (!holder.PlayerBody.IsGrounded && holdTime < 0.90f);
+
+                        if (stillCarryingMomentum)
+                        {
+                            // Only apply turf deceleration once near/on the ground so mid-air catches sail naturally!
+                            if (holder.PlayerBody.IsGrounded)
+                            {
+                                Vector3 newHorizVel = Vector3.MoveTowards(
+                                    horizVel,
+                                    Vector3.zero,
+                                    UltimateRulesManager.CatchMomentumDecelRate * Time.fixedDeltaTime
+                                );
+                                bodyRb.linearVelocity = new Vector3(newHorizVel.x, bodyVel.y, newHorizVel.z);
+                            }
 
                             Vector3 angVel = bodyRb.angularVelocity;
                             bodyRb.angularVelocity = new Vector3(0f, angVel.y, 0f);
@@ -2341,6 +2362,10 @@ namespace PuckUltimateFrisbeeMod
 
         private static void EstablishPivotAfterMomentumStop(Player holder, bool isWarmup)
         {
+            if (UltimateDiveMod.PendingDiveCatchRecover.ContainsKey(holder.NetworkObjectId))
+            {
+                UltimateDiveMod.BeginSmoothDiveCatchStandUp(holder.PlayerBody);
+            }
             if (holder == null || holder.PlayerBody == null) return;
 
             Vector3 legalPivot = holder.PlayerBody.transform.position;
@@ -3092,30 +3117,15 @@ namespace PuckUltimateFrisbeeMod
 
             if (wasDivingCatch)
             {
-                // Reward layout catches by instantly grounding and standing the player upright
-                UltimateDiveMod.ServerInstantRecoverUpright(catcher);
+                // Let aerial/moving diving catches carry momentum forward before smoothly popping upright
+                UltimateDiveMod.MarkDiveCatchMomentumGlide(catcher);
             }
 
             Rigidbody catcherRb = catcher.PlayerBody.Rigidbody;
             Vector3 currentVel = catcherRb != null ? catcherRb.linearVelocity : Vector3.zero;
             float horizSpeed = new Vector2(currentVel.x, currentVel.z).magnitude;
 
-            if (wasInFlight && !wasDivingCatch && horizSpeed > 0.65f)
-            {
-                UltimateRulesManager.IsHolderPivotLocked = false;
-                UltimateRulesManager.ClearPivotAnchor(catcher.OwnerClientId);
-                if (catcherRb != null)
-                {
-                    catcherRb.linearVelocity = new Vector3(currentVel.x * 0.85f, currentVel.y, currentVel.z * 0.85f);
-                }
-            }
-            else
-            {
-                UltimateRulesManager.IsHolderPivotLocked = true;
-                EstablishPivotAfterMomentumStop(catcher, UltimateRulesManager.IsWarmup);
-            }
-
-            if (wasInFlight && horizSpeed > 0.65f)
+            if (wasInFlight && (horizSpeed > 0.65f || !catcher.PlayerBody.IsGrounded))
             {
                 UltimateRulesManager.IsHolderPivotLocked = false;
                 UltimateRulesManager.ClearPivotAnchor(catcher.OwnerClientId);

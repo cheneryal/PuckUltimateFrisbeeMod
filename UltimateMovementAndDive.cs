@@ -1162,6 +1162,16 @@ namespace PuckUltimateFrisbeeMod
         internal static readonly HashSet<ulong> DiveToggled = new HashSet<ulong>();
         internal static readonly Dictionary<ulong, RigidbodyConstraints> PreDiveConstraints = new Dictionary<ulong, RigidbodyConstraints>();
         internal static readonly Dictionary<ulong, float> InstantRecoverLockUntil = new Dictionary<ulong, float>();
+        internal struct SmoothStandUpState
+        {
+            public Quaternion StartRot;
+            public Quaternion TargetRot;
+            public float StartY;
+            public float StartedAt;
+            public float Duration;
+        }
+        internal static readonly Dictionary<ulong, float> PendingDiveCatchRecover = new Dictionary<ulong, float>();
+        internal static readonly Dictionary<ulong, SmoothStandUpState> ActiveSmoothStandUps = new Dictionary<ulong, SmoothStandUpState>();
         internal static readonly Dictionary<ulong, RigidbodyConstraints> DefaultBodyConstraints = new Dictionary<ulong, RigidbodyConstraints>();
         internal struct ComponentSnapshot
         {
@@ -1301,6 +1311,8 @@ namespace PuckUltimateFrisbeeMod
             InstantRecoverLockUntil.Clear();
             DefaultBodyConstraints.Clear();
             HealthyUprightSnapshots.Clear();
+            PendingDiveCatchRecover.Clear();
+            ActiveSmoothStandUps.Clear();
             UltimateKeybindReader.ResetCache();
             UltimateDiscTrackSuppressor.RestoreDisabledActions();
             UltimateLocalThrowTelemetry.ResetHoldingState();
@@ -1564,21 +1576,47 @@ namespace PuckUltimateFrisbeeMod
             DiveStartedAt.Remove(id);
         }
 
-        public static void ServerInstantRecoverUpright(Player player)
+        public static void MarkDiveCatchMomentumGlide(Player player)
         {
             if (player == null || player.PlayerBody == null) return;
             var body = player.PlayerBody;
             var rb = body.Rigidbody;
             var id = player.NetworkObjectId;
 
-            // Set lock FIRST so PlayerBody.OnFall() is immediately blocked
-            InstantRecoverLockUntil[id] = Time.time + 0.85f;
-
             ClearDiveState(player);
             PlayerBody_DiveAutoClearAndDrag_Patch.PostDiveStabilizeUntil.Remove(id);
 
-            Vector3 pos = body.transform.position;
-            Vector3 groundedPos = new Vector3(pos.x, 0.25f, pos.z);
+            // If already grounded and nearly stopped, pop up smoothly right away;
+            // otherwise let them carry their aerial/layout momentum first!
+            float horizSpeed = rb != null ? new Vector2(rb.linearVelocity.x, rb.linearVelocity.z).magnitude : 0f;
+            if (body.IsGrounded && horizSpeed <= 0.65f)
+            {
+                BeginSmoothDiveCatchStandUp(body);
+                return;
+            }
+
+            // Stop any wild mid-air somersaulting while preserving forward layout glide
+            if (rb != null)
+            {
+                Vector3 av = rb.angularVelocity;
+                rb.angularVelocity = new Vector3(av.x * 0.25f, av.y * 0.25f, av.z * 0.25f);
+            }
+
+            PendingDiveCatchRecover[id] = Time.time;
+        }
+
+        public static void BeginSmoothDiveCatchStandUp(PlayerBody body)
+        {
+            if (body == null || body.Player == null) return;
+            var rb = body.Rigidbody;
+            var id = body.Player.NetworkObjectId;
+
+            PendingDiveCatchRecover.Remove(id);
+            ClearDiveState(body.Player);
+            PlayerBody_DiveAutoClearAndDrag_Patch.PostDiveStabilizeUntil.Remove(id);
+
+            // Lock FIRST so PlayerBody.OnFall() is immediately blocked
+            InstantRecoverLockUntil[id] = Time.time + 0.85f;
 
             Vector3 flatFwd = Vector3.ProjectOnPlane(body.transform.forward, Vector3.up);
             if (flatFwd.sqrMagnitude < 0.08f)
@@ -1590,23 +1628,22 @@ namespace PuckUltimateFrisbeeMod
                 flatFwd = Vector3.forward;
             }
             Quaternion uprightRot = Quaternion.LookRotation(flatFwd.normalized, Vector3.up);
+            Quaternion currentRot = rb != null ? rb.rotation : body.transform.rotation;
+
+            ActiveSmoothStandUps[id] = new SmoothStandUpState
+            {
+                StartRot = currentRot,
+                TargetRot = uprightRot,
+                StartY = rb != null ? rb.position.y : body.transform.position.y,
+                StartedAt = Time.time,
+                Duration = 0.22f
+            };
 
             if (rb != null)
             {
                 rb.constraints |= (RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationZ);
-                rb.linearVelocity = Vector3.zero;
-                rb.angularVelocity = Vector3.zero;
-            }
-
-            // Teleport upright FIRST so IsUpright is true before calling OnStandUp()
-            body.Server_Teleport(groundedPos, uprightRot);
-
-            if (rb != null)
-            {
-                rb.position = groundedPos;
-                rb.rotation = uprightRot;
-                rb.linearVelocity = Vector3.zero;
-                rb.angularVelocity = Vector3.zero;
+                Vector3 av = rb.angularVelocity;
+                rb.angularVelocity = new Vector3(0f, av.y, 0f);
             }
 
             if (body.Stamina != null && body.Stamina.Value < 0.25f)
@@ -1619,7 +1656,7 @@ namespace PuckUltimateFrisbeeMod
                 body.HasFallen.Value = false;
             }
 
-            RestoreHealthyUprightState(body, logDiffs: true);
+            RestoreHealthyUprightState(body, logDiffs: false);
             PlayerBody_DiveAutoClearAndDrag_Patch.TryInvokeNativeRecover(body);
         }
 
@@ -2012,11 +2049,33 @@ namespace PuckUltimateFrisbeeMod
             bool isHoldingDisc = UltimateNetworkSync.IsPlayerHoldingAnyDisc(player.OwnerClientId);
 
             // -----------------------------------------------------------------
-            // 00. INSTANT DIVE-CATCH UPRIGHT HOLD (prevents tipping back over)
+            // 00. AERIAL DIVE-CATCH GLIDE -> SMOOTH POP-UP -> UPRIGHT HOLD
             // -----------------------------------------------------------------
+            if (UltimateDiveMod.PendingDiveCatchRecover.TryGetValue(id, out float glideStartTime) && rb != null)
+            {
+                float glideElapsed = Time.time - glideStartTime;
+                float glideHorizSpeed = new Vector2(rb.linearVelocity.x, rb.linearVelocity.z).magnitude;
+                bool onTurf = __instance.IsGrounded || rb.position.y <= 0.40f;
+
+                // Keep layout glide clean without wild tumbling
+                Vector3 av = rb.angularVelocity;
+                rb.angularVelocity = new Vector3(av.x * 0.5f, av.y * 0.5f, av.z * 0.5f);
+
+                // Pop up smoothly once they've touched down and bled off peak dive speed (or after 0.55s)
+                bool readyToStand = (onTurf && (glideHorizSpeed < 2.4f || glideElapsed >= 0.35f)) ||
+                                    (glideElapsed >= 0.65f);
+
+                if (readyToStand)
+                {
+                    UltimateDiveMod.BeginSmoothDiveCatchStandUp(__instance);
+                }
+            }
+
             if (UltimateDiveMod.InstantRecoverLockUntil.TryGetValue(id, out float recoverLockUntil))
             {
-                bool keepLocked = (Time.time < recoverLockUntil) || isHoldingDisc;
+                bool isStandingUp = UltimateDiveMod.ActiveSmoothStandUps.TryGetValue(id, out var standState);
+                bool keepLocked = isStandingUp || (Time.time < recoverLockUntil) || isHoldingDisc;
+
                 if (keepLocked && rb != null)
                 {
                     if (__instance.HasFallen != null && __instance.HasFallen.Value)
@@ -2029,24 +2088,53 @@ namespace PuckUltimateFrisbeeMod
                     Vector3 av = rb.angularVelocity;
                     rb.angularVelocity = new Vector3(0f, av.y, 0f);
 
-                    Vector3 flatFwd = Vector3.ProjectOnPlane(__instance.transform.forward, Vector3.up);
-                    if (flatFwd.sqrMagnitude > 0.001f)
+                    if (isStandingUp)
                     {
-                        Quaternion upright = Quaternion.LookRotation(flatFwd.normalized, Vector3.up);
-                        rb.rotation = upright;
-                        __instance.transform.rotation = upright;
+                        float standT = Mathf.Clamp01((Time.time - standState.StartedAt) / standState.Duration);
+                        float easedStandT = standT * standT * (3f - 2f * standT); // SmoothStep
+
+                        Quaternion rot = Quaternion.Slerp(standState.StartRot, standState.TargetRot, easedStandT);
+                        rb.rotation = rot;
+                        __instance.transform.rotation = rot;
+
+                        // Gently clear ground height while rotating upright without touching X/Z momentum
+                        float minY = Mathf.Lerp(standState.StartY, 0.25f, easedStandT);
+                        if (rb.position.y < minY)
+                        {
+                            Vector3 pos = new Vector3(rb.position.x, minY, rb.position.z);
+                            rb.position = pos;
+                            __instance.transform.position = pos;
+                        }
+
+                        if (standT >= 1f)
+                        {
+                            UltimateDiveMod.ActiveSmoothStandUps.Remove(id);
+                            UltimateDiveMod.RestoreHealthyUprightState(__instance, logDiffs: false);
+                            TryInvokeNativeRecover(__instance);
+                        }
+                    }
+                    else
+                    {
+                        Vector3 flatFwd = Vector3.ProjectOnPlane(__instance.transform.forward, Vector3.up);
+                        if (flatFwd.sqrMagnitude > 0.001f)
+                        {
+                            Quaternion upright = Quaternion.LookRotation(flatFwd.normalized, Vector3.up);
+                            rb.rotation = upright;
+                            __instance.transform.rotation = upright;
+                        }
                     }
                 }
                 else
                 {
                     UltimateDiveMod.InstantRecoverLockUntil.Remove(id);
+                    UltimateDiveMod.ActiveSmoothStandUps.Remove(id);
+
                     if (__instance.HasFallen != null && __instance.HasFallen.Value)
                     {
                         __instance.HasFallen.Value = false;
                     }
 
-                    // Wipe out any delayed OnFall tween effects before unlocking X/Z rotation
-                    UltimateDiveMod.RestoreHealthyUprightState(__instance, logDiffs: true);
+                    UltimateDiveMod.RestoreHealthyUprightState(__instance, logDiffs: false);
                     TryInvokeNativeRecover(__instance);
 
                     if (rb != null)
@@ -2326,6 +2414,8 @@ namespace PuckUltimateFrisbeeMod
             UltimateDiveMod.InstantRecoverLockUntil.Remove(id);
             UltimateDiveMod.DefaultBodyConstraints.Remove(id);
             UltimateDiveMod.HealthyUprightSnapshots.Remove(id);
+            UltimateDiveMod.PendingDiveCatchRecover.Remove(id);
+            UltimateDiveMod.ActiveSmoothStandUps.Remove(id);
             PlayerBody_DiveAutoClearAndDrag_Patch.CachedSkates.Remove(id);
         }
     }
@@ -2351,6 +2441,12 @@ namespace PuckUltimateFrisbeeMod
         [HarmonyPrefix]
         public static bool Prefix(PlayerBody __instance)
         {
+            ulong id = __instance.Player.NetworkObjectId;
+            if (UltimateDiveMod.InstantRecoverLockUntil.ContainsKey(id) ||
+                UltimateDiveMod.PendingDiveCatchRecover.ContainsKey(id))
+            {
+                return false;
+            }
             if (!NetworkRoles.IsServer || __instance == null || __instance.Player == null) return true;
             if (UltimateDiveMod.InstantRecoverLockUntil.ContainsKey(__instance.Player.NetworkObjectId))
             {
