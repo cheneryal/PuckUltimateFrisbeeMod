@@ -1636,7 +1636,7 @@ namespace PuckUltimateFrisbeeMod
                 TargetRot = uprightRot,
                 StartY = rb != null ? rb.position.y : body.transform.position.y,
                 StartedAt = Time.time,
-                Duration = 0.22f
+                Duration = 0.32f
             };
 
             if (rb != null)
@@ -2062,8 +2062,8 @@ namespace PuckUltimateFrisbeeMod
                 rb.angularVelocity = new Vector3(av.x * 0.5f, av.y * 0.5f, av.z * 0.5f);
 
                 // Pop up smoothly once they've touched down and bled off peak dive speed (or after 0.55s)
-                bool readyToStand = (onTurf && (glideHorizSpeed < 2.4f || glideElapsed >= 0.35f)) ||
-                                    (glideElapsed >= 0.65f);
+                bool readyToStand = (onTurf && (glideHorizSpeed < 1.4f || glideElapsed >= 0.55f)) ||
+                    (glideElapsed >= 0.90f);
 
                 if (readyToStand)
                 {

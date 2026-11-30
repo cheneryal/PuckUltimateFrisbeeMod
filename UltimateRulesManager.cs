@@ -1380,19 +1380,22 @@ namespace PuckUltimateFrisbeeMod
                             Vector3 angVel = bodyRb.angularVelocity;
                             bodyRb.angularVelocity = new Vector3(0f, angVel.y, 0f);
                         }
+                        bool isDiveSkid = UltimateDiveMod.PendingDiveCatchRecover.ContainsKey(holder.NetworkObjectId);
+                        float maxGrace = isDiveSkid ? 0.85f : UltimateRulesManager.CatchMomentumGraceDuration;
+                        float decelRate = isDiveSkid ? 6.5f : UltimateRulesManager.CatchMomentumDecelRate;
+
                         bool stillCarryingMomentum =
-                            (holdTime < UltimateRulesManager.CatchMomentumGraceDuration && horizSpeed > 0.45f) ||
+                            (holdTime < maxGrace && horizSpeed > 0.45f) ||
                             (!holder.PlayerBody.IsGrounded && holdTime < 0.90f);
 
                         if (stillCarryingMomentum)
                         {
-                            // Only apply turf deceleration once near/on the ground so mid-air catches sail naturally!
                             if (holder.PlayerBody.IsGrounded)
                             {
                                 Vector3 newHorizVel = Vector3.MoveTowards(
                                     horizVel,
                                     Vector3.zero,
-                                    UltimateRulesManager.CatchMomentumDecelRate * Time.fixedDeltaTime
+                                    decelRate * Time.fixedDeltaTime
                                 );
                                 bodyRb.linearVelocity = new Vector3(newHorizVel.x, bodyVel.y, newHorizVel.z);
                             }
