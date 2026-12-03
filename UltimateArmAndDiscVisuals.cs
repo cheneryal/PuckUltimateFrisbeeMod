@@ -365,12 +365,13 @@ namespace PuckUltimateFrisbeeMod
                     float latNorm = Vector3.Dot(v - distalCenter, b.LocalThumbSide) / maxAbsLat;
 
                     // Thumb zone: inner/thumb side between wrist-base and mid-hand
-                    float thumbLatW = Mathf.SmoothStep(0.18f, 0.62f, latNorm);
-                    float thumbAlongW = Mathf.SmoothStep(0.68f, 0.78f, u) * (1f - Mathf.SmoothStep(0.86f, 0.95f, u));
+                    float thumbLatW   = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.18f, 0.62f, latNorm));
+                    float thumbAlongW = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.68f, 0.78f, u))
+                                        * (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.86f, 0.95f, u)));
                     float tw = thumbLatW * thumbAlongW;
 
                     // Four-finger zone: past the knuckles, smoothly excluding the thumb mask
-                    float fingerAlongW = Mathf.SmoothStep(0.77f, 0.98f, u);
+                    float fingerAlongW = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.77f, 0.98f, u));
                     float fw = fingerAlongW * (1f - tw * 0.90f);
 
                     b.ThumbWeights[i] = tw;
@@ -1175,7 +1176,7 @@ namespace PuckUltimateFrisbeeMod
                     float dist = Mathf.Sqrt(dx * dx + dy * dy);
 
                     // Soft natural penumbra: solid core fading smoothly to 0 before the mesh edge
-                    float alpha = 1f - Mathf.SmoothStep(0.38f, 0.96f, dist);
+                    float alpha = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.38f, 0.96f, dist));
                     _sharedShadowTex.SetPixel(x, y, new Color(1f, 1f, 1f, alpha));
                 }
             }

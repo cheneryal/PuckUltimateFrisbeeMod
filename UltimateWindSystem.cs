@@ -1912,6 +1912,11 @@ namespace PuckUltimateFrisbeeMod
             }
         }
 
+        private static float SmoothStepRange(float edge0, float edge1, float x)
+        {
+            return Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(edge0, edge1, x));
+        }
+
         private static void EnsureAssets()
         {
             if (_chevronTex == null)
@@ -1977,8 +1982,8 @@ namespace PuckUltimateFrisbeeMod
                         float dy = (y - half) / half;
                         float d = Mathf.Sqrt(dx * dx + dy * dy);
 
-                        float ring = Mathf.SmoothStep(0.68f, 0.76f, d) * (1f - Mathf.SmoothStep(0.86f, 0.94f, d));
-                        float halo = Mathf.SmoothStep(0.60f, 0.70f, d) * (1f - Mathf.SmoothStep(0.90f, 1.00f, d));
+                        float ring = SmoothStepRange(0.68f, 0.76f, d) * (1f - SmoothStepRange(0.86f, 0.94f, d));
+                        float halo = SmoothStepRange(0.60f, 0.70f, d) * (1f - SmoothStepRange(0.90f, 1.00f, d));
 
                         if (ring > 0.01f)
                         {
@@ -2073,11 +2078,7 @@ namespace PuckUltimateFrisbeeMod
                               vp.x >= 0.05f && vp.x <= 0.95f &&
                               vp.y >= 0.06f && vp.y <= 0.94f;
 
-            if (isOnScreen)
-            {
-                DrawSubtleOnScreenMarker(vp, distance, isAirborne, accentColor);
-            }
-            else
+            if (!isOnScreen)
             {
                 DrawOffScreenChevron(localPos, distance, discPos.y - camPos.y, isAirborne, accentColor);
             }

@@ -41,6 +41,37 @@ namespace PuckUltimateFrisbeeMod
         private static readonly Dictionary<UltimateSoundType, List<AudioClip>> _soundPools =
             new Dictionary<UltimateSoundType, List<AudioClip>>();
 
+        private static readonly Dictionary<UltimateSoundType, List<int>> _shuffleBags =
+            new Dictionary<UltimateSoundType, List<int>>();
+
+        private static readonly Dictionary<UltimateSoundType, int> _lastPlayedIndex =
+            new Dictionary<UltimateSoundType, int>();
+
+        private struct DecodedWavData
+        {
+            public string Name;
+            public float[] Samples;
+            public int FrameCount;
+            public int Channels;
+            public int SampleRate;
+        }
+
+        private struct SoundRemixProfile
+        {
+            public float PitchMin, PitchMax;
+            public float LowShelfFreqMin, LowShelfFreqMax, LowShelfDbMin, LowShelfDbMax;
+            public float HighShelfFreqMin, HighShelfFreqMax, HighShelfDbMin, HighShelfDbMax;
+            public float FormantFreqMin, FormantFreqMax, FormantQMin, FormantQMax, FormantDbMin, FormantDbMax;
+            public float AttackMsMin, AttackMsMax, AttackGainMin, AttackGainMax;
+            public float MicroDelayMsMin, MicroDelayMsMax, MicroDelayMixMin, MicroDelayMixMax;
+            public float DriveMin, DriveMax;
+        }
+
+        private struct BiquadCoeffs
+        {
+            public float B0, B1, B2, A1, A2;
+        }
+
         public static void Initialize(string pluginFolder)
         {
             if (UltimateFrisbeePlugin.IsHeadlessServer) return;
@@ -48,15 +79,16 @@ namespace PuckUltimateFrisbeeMod
             foreach (UltimateSoundType type in Enum.GetValues(typeof(UltimateSoundType)))
             {
                 _soundPools[type] = new List<AudioClip>();
+                _shuffleBags[type] = new List<int>();
+                _lastPlayedIndex[type] = -1;
             }
 
             // 1. Build Physical Model Procedural Sound Variations
             BuildProceduralAudioPools();
 
-            // 2. Load custom WAV files if present in the plugin directory
+            // 2. Load custom WAV files + generate randomized DSP remix banks
             if (!string.IsNullOrEmpty(pluginFolder))
             {
-                // Map throw_1..throw_5 to their specific throw physics signatures
                 LoadMappedThrowWavs(pluginFolder);
 
                 LoadCustomWavVariants(pluginFolder, "catch", UltimateSoundType.Catch);
@@ -81,61 +113,58 @@ namespace PuckUltimateFrisbeeMod
             float launchPitchDeg,
             float snapScore)
         {
-            // throw_5: Wobbly / off-axis torque flutter takes priority so players immediately hear sloppy form
             if (wobble >= 0.42f)
             {
                 return UltimateSoundType.ThrowWobble;
             }
 
-            // throw_3: High-power clean huck, pull, or booming backhand/hammer
             if (normalizedPower >= 0.72f)
             {
                 return UltimateSoundType.ThrowPower;
             }
 
-            // throw_2: Snappy, higher-pitched flick or crisp medium whip
             if ((throwType == UltimateThrowType.Forehand && normalizedPower >= 0.28f) ||
                 (snapScore >= 0.60f && normalizedPower >= 0.30f))
             {
                 return UltimateSoundType.ThrowSnap;
             }
 
-            // throw_4: Slow, drawn-out low-frequency whoosh for floaty lobs & medium glide passes
             if (launchPitchDeg >= 13f ||
                 (normalizedPower >= 0.28f && normalizedPower < 0.72f && snapScore < 0.48f))
             {
                 return UltimateSoundType.ThrowFloat;
             }
 
-            // throw_1: Low-velocity, low-frequency whoosh for gentle dumps, dishes, and soft scoobers
             return UltimateSoundType.ThrowSoft;
         }
 
         private static void LoadMappedThrowWavs(string folder)
         {
-            bool loaded1 = LoadSpecificWav(folder, new[] { "throw_1.wav", "throw1.wav" }, UltimateSoundType.ThrowSoft);
-            bool loaded2 = LoadSpecificWav(folder, new[] { "throw_2.wav", "throw2.wav" }, UltimateSoundType.ThrowSnap);
-            bool loaded3 = LoadSpecificWav(folder, new[] { "throw_3.wav", "throw3.wav" }, UltimateSoundType.ThrowPower);
-            bool loaded4 = LoadSpecificWav(folder, new[] { "throw_4.wav", "throw4.wav" }, UltimateSoundType.ThrowFloat);
-            bool loaded5 = LoadSpecificWav(folder, new[] { "throw_5.wav", "throw5.wav" }, UltimateSoundType.ThrowWobble);
+            bool loaded1 = LoadSpecificWav(folder, new[] { "throw_1.wav", "throw1.wav" }, UltimateSoundType.ThrowSoft, 6);
+            bool loaded2 = LoadSpecificWav(folder, new[] { "throw_2.wav", "throw2.wav" }, UltimateSoundType.ThrowSnap, 6);
+            bool loaded3 = LoadSpecificWav(folder, new[] { "throw_3.wav", "throw3.wav" }, UltimateSoundType.ThrowPower, 6);
+            bool loaded4 = LoadSpecificWav(folder, new[] { "throw_4.wav", "throw4.wav" }, UltimateSoundType.ThrowFloat, 6);
+            bool loaded5 = LoadSpecificWav(folder, new[] { "throw_5.wav", "throw5.wav" }, UltimateSoundType.ThrowWobble, 6);
 
-            // Populate generic Throw pool (used by dive whoosh etc.) with throw.wav or throw_1/throw_2
-            if (!LoadSpecificWav(folder, new[] { "throw.wav" }, UltimateSoundType.Throw))
+            // Populate generic Throw pool (used by dive whoosh etc.) with throw.wav or all ThrowSoft/ThrowSnap remixes
+            if (!LoadSpecificWav(folder, new[] { "throw.wav" }, UltimateSoundType.Throw, 6))
             {
                 if (loaded1 && _soundPools[UltimateSoundType.ThrowSoft].Count > 0)
                 {
                     _soundPools[UltimateSoundType.Throw].Clear();
-                    _soundPools[UltimateSoundType.Throw].Add(_soundPools[UltimateSoundType.ThrowSoft][0]);
+                    _soundPools[UltimateSoundType.Throw].AddRange(_soundPools[UltimateSoundType.ThrowSoft]);
+                    ResetShuffleBag(UltimateSoundType.Throw);
                 }
                 else if (loaded2 && _soundPools[UltimateSoundType.ThrowSnap].Count > 0)
                 {
                     _soundPools[UltimateSoundType.Throw].Clear();
-                    _soundPools[UltimateSoundType.Throw].Add(_soundPools[UltimateSoundType.ThrowSnap][0]);
+                    _soundPools[UltimateSoundType.Throw].AddRange(_soundPools[UltimateSoundType.ThrowSnap]);
+                    ResetShuffleBag(UltimateSoundType.Throw);
                 }
             }
         }
 
-        private static bool LoadSpecificWav(string folder, string[] candidates, UltimateSoundType targetType)
+        private static bool LoadSpecificWav(string folder, string[] candidates, UltimateSoundType targetType, int remixCount)
         {
             try
             {
@@ -144,14 +173,19 @@ namespace PuckUltimateFrisbeeMod
                     string path = Path.Combine(folder, fileName);
                     if (!File.Exists(path)) continue;
 
-                    AudioClip clip = LoadAndTrimWav(path);
-                    if (clip != null)
-                    {
-                        _soundPools[targetType].Clear();
-                        _soundPools[targetType].Add(clip);
-                        UltimateFrisbeePlugin.ModLogger.Info($"Loaded mapped SFX [{targetType}]: {fileName}");
-                        return true;
-                    }
+                    if (!TryLoadAndTrimWavData(path, out DecodedWavData wavData)) continue;
+
+                    AudioClip baseClip = CreateClipFromWavData(wavData, wavData.Name);
+                    if (baseClip == null) continue;
+
+                    _soundPools[targetType].Clear();
+                    _soundPools[targetType].Add(baseClip);
+                    AddRemixedClipsToPool(targetType, wavData, remixCount);
+                    ResetShuffleBag(targetType);
+
+                    UltimateFrisbeePlugin.ModLogger.Info(
+                        $"Loaded mapped SFX [{targetType}]: {fileName} (+{remixCount} remixes)");
+                    return true;
                 }
             }
             catch (Exception ex)
@@ -189,7 +223,6 @@ namespace PuckUltimateFrisbeeMod
                 }));
 
                 // --- B. THROW VARIANTS (Procedural fallbacks matching throw_1..throw_5) ---
-                // Generic Throw
                 _soundPools[UltimateSoundType.Throw].Add(CreateProceduralClip($"Ult_Throw_v{v}", 0.18f, (t, dur) =>
                 {
                     float snapEnv = Mathf.Exp(-t * 220f);
@@ -204,7 +237,6 @@ namespace PuckUltimateFrisbeeMod
                     return Mathf.Clamp(snap + airTone * whooshEnv * 0.45f, -1f, 1f);
                 }));
 
-                // ThrowSoft (throw_1 fallback: low velocity, low freq whoosh)
                 _soundPools[UltimateSoundType.ThrowSoft].Add(CreateProceduralClip($"Ult_ThrowSoft_v{v}", 0.16f, (t, dur) =>
                 {
                     float dt = (t - 0.045f) / 0.055f;
@@ -212,7 +244,6 @@ namespace PuckUltimateFrisbeeMod
                     return Mathf.Clamp(Mathf.Sin(t * 2f * Mathf.PI * Mathf.Lerp(175f, 95f, t / dur)) * env * 0.45f, -1f, 1f);
                 }));
 
-                // ThrowSnap (throw_2 fallback: snappy high pitched whip)
                 _soundPools[UltimateSoundType.ThrowSnap].Add(CreateProceduralClip($"Ult_ThrowSnap_v{v}", 0.14f, (t, dur) =>
                 {
                     float snap = Mathf.Sin(t * 2f * Mathf.PI * Mathf.Lerp(1250f, 420f, Mathf.Clamp01(t / 0.014f))) * Mathf.Exp(-t * 240f) * 0.42f;
@@ -221,7 +252,6 @@ namespace PuckUltimateFrisbeeMod
                     return Mathf.Clamp(snap + whoosh, -1f, 1f);
                 }));
 
-                // ThrowPower (throw_3 fallback: deep powerful huck whoosh)
                 _soundPools[UltimateSoundType.ThrowPower].Add(CreateProceduralClip($"Ult_ThrowPower_v{v}", 0.24f, (t, dur) =>
                 {
                     float snap = Mathf.Sin(t * 2f * Mathf.PI * Mathf.Lerp(1050f, 260f, Mathf.Clamp01(t / 0.018f))) * Mathf.Exp(-t * 180f) * 0.40f;
@@ -231,7 +261,6 @@ namespace PuckUltimateFrisbeeMod
                     return Mathf.Clamp(snap + whoosh * 0.72f, -1f, 1f);
                 }));
 
-                // ThrowFloat (throw_4 fallback: slow drawn-out low freq whoosh)
                 _soundPools[UltimateSoundType.ThrowFloat].Add(CreateProceduralClip($"Ult_ThrowFloat_v{v}", 0.30f, (t, dur) =>
                 {
                     float dt = (t - 0.11f) / 0.095f;
@@ -239,7 +268,6 @@ namespace PuckUltimateFrisbeeMod
                     return Mathf.Clamp(Mathf.Sin(t * 2f * Mathf.PI * Mathf.Lerp(190f, 105f, t / dur)) * env * 0.50f, -1f, 1f);
                 }));
 
-                // ThrowWobble (throw_5 fallback: AM-modulated fluttering disc wobble)
                 _soundPools[UltimateSoundType.ThrowWobble].Add(CreateProceduralClip($"Ult_ThrowWobble_v{v}", 0.28f, (t, dur) =>
                 {
                     float env = Mathf.Exp(-t * 6.5f) * Mathf.Clamp01(t / 0.02f);
@@ -298,59 +326,52 @@ namespace PuckUltimateFrisbeeMod
                     return Mathf.Clamp(softSnap, -1f, 1f);
                 }));
 
-                // --- H. TWO-HAND HIGH FIVE (Crisp cupped-palm clap + double micro-transient) ---
+                // --- H. TWO-HAND HIGH FIVE ---
                 System.Random hfRng = new System.Random(1000 + v * 37);
                 float hfLp = 0f, hfHp = 0f;
                 _soundPools[UltimateSoundType.HighFive].Add(CreateProceduralClip($"Ult_HighFive_v{v}", 0.16f, (t, dur) =>
                 {
                     float white = (float)(hfRng.NextDouble() * 2.0 - 1.0);
-                    // Band-pass filter around crisp palm-clap frequencies (~1.1kHz - 3.2kHz)
                     hfLp += 0.36f * (white - hfLp);
                     hfHp += 0.10f * (hfLp - hfHp);
                     float clapNoise = (hfLp - hfHp) * 3.8f;
 
-                    // Main palm smack + tiny 5ms finger follow-through transient
                     float envMain = Mathf.Exp(-t * 36f);
                     float t2 = Mathf.Max(0f, t - 0.005f);
                     float envFingers = (t >= 0.005f) ? Mathf.Exp(-t2 * 52f) * 0.55f : 0f;
 
-                    // Hollow cupped-hand air "pop"
                     float cupFreq = Mathf.Lerp(460f, 195f, Mathf.Clamp01(t / 0.028f)) * (1f + varOffset);
                     float cupPop = Mathf.Sin(t * 2f * Mathf.PI * cupFreq) * Mathf.Exp(-t * 70f) * 0.48f;
 
                     return Mathf.Clamp((clapNoise * (envMain + envFingers) * 0.85f + cupPop) * 1.15f, -1f, 1f);
                 }));
 
-                // --- I. FRIENDLY PLAYER PAT (Warm, muffled shoulder/back/head pat) ---
+                // --- I. FRIENDLY PLAYER PAT ---
                 System.Random patRng = new System.Random(2000 + v * 53);
                 float patLp1 = 0f, patLp2 = 0f;
                 _soundPools[UltimateSoundType.PlayerPat].Add(CreateProceduralClip($"Ult_PlayerPat_v{v}", 0.11f, (t, dur) =>
                 {
                     float white = (float)(patRng.NextDouble() * 2.0 - 1.0);
-                    // Soft muffled jersey/fabric rustle
                     patLp1 += 0.12f * (white - patLp1);
                     patLp2 += 0.12f * (patLp1 - patLp2);
                     float fabricTap = patLp2 * 3.2f * Mathf.Exp(-t * 62f);
 
-                    // Gentle warm chest/shoulder thump
                     float thumpFreq = Mathf.Lerp(125f, 62f, Mathf.Clamp01(t / 0.032f)) * (1f + varOffset);
                     float thump = Mathf.Sin(t * 2f * Mathf.PI * thumpFreq) * Mathf.Exp(-t * 48f) * 0.72f;
 
                     return Mathf.Clamp((fabricTap * 0.55f + thump) * 1.05f, -1f, 1f);
                 }));
 
-                // --- J. BUTT PAT (Punchy, cheeky athletic smack + meaty low-mid thump) ---
+                // --- J. BUTT PAT ---
                 System.Random bpRng = new System.Random(3000 + v * 71);
                 float bpLp = 0f, bpHp = 0f;
                 _soundPools[UltimateSoundType.ButtPat].Add(CreateProceduralClip($"Ult_ButtPat_v{v}", 0.14f, (t, dur) =>
                 {
                     float white = (float)(bpRng.NextDouble() * 2.0 - 1.0);
-                    // Snappy skin/shorts slap transient (~1.4kHz - 4.0kHz)
                     bpLp += 0.46f * (white - bpLp);
                     bpHp += 0.14f * (bpLp - bpHp);
                     float slapSnap = (bpLp - bpHp) * 4.4f * Mathf.Exp(-t * 54f);
 
-                    // Juicy athletic low-mid thump
                     float bodyFreq = Mathf.Lerp(175f, 76f, Mathf.Clamp01(t / 0.035f)) * (1f + varOffset);
                     float bodyThump = Mathf.Sin(t * 2f * Mathf.PI * bodyFreq) * Mathf.Exp(-t * 40f) * 0.78f;
 
@@ -422,7 +443,7 @@ namespace PuckUltimateFrisbeeMod
             if (UltimateFrisbeePlugin.IsHeadlessServer) return;
             if (!_soundPools.TryGetValue(type, out var pool) || pool.Count == 0) return;
 
-            AudioClip clip = pool[UnityEngine.Random.Range(0, pool.Count)];
+            AudioClip clip = PickNextClipNoRepeat(type, pool);
             if (clip == null) return;
 
             GameObject sfxObj = new GameObject($"UltSfx_{type}");
@@ -437,14 +458,70 @@ namespace PuckUltimateFrisbeeMod
             src.bypassReverbZones = true;
             src.reverbZoneMix = 0f;
 
-            float pitchJitter = UnityEngine.Random.Range(0.96f, 1.04f);
-            float volJitter = UnityEngine.Random.Range(0.95f, 1.05f);
+            // Keep runtime pitch jitter subtle since pre-baked remixes already vary pitch + EQ + formants
+            float pitchJitter = UnityEngine.Random.Range(0.97f, 1.03f);
+            float volJitter = UnityEngine.Random.Range(0.94f, 1.05f);
 
             src.volume = Mathf.Clamp01(volume * volJitter);
             src.pitch = Mathf.Clamp(pitch * pitchJitter, 0.6f, 1.8f);
 
             src.Play();
             UnityEngine.Object.Destroy(sfxObj, (clip.length / Mathf.Max(0.5f, src.pitch)) + 0.08f);
+        }
+
+        private static void ResetShuffleBag(UltimateSoundType type)
+        {
+            if (_shuffleBags.TryGetValue(type, out var bag))
+            {
+                bag.Clear();
+            }
+            _lastPlayedIndex[type] = -1;
+        }
+
+        private static AudioClip PickNextClipNoRepeat(UltimateSoundType type, List<AudioClip> pool)
+        {
+            int count = pool.Count;
+            if (count == 0) return null;
+            if (count == 1) return pool[0];
+
+            if (!_shuffleBags.TryGetValue(type, out var bag))
+            {
+                bag = new List<int>(count);
+                _shuffleBags[type] = bag;
+            }
+
+            if (bag.Count == 0)
+            {
+                for (int i = 0; i < count; i++) bag.Add(i);
+
+                // Fisher-Yates shuffle
+                for (int i = count - 1; i > 0; i--)
+                {
+                    int swapIdx = UnityEngine.Random.Range(0, i + 1);
+                    int tmp = bag[i];
+                    bag[i] = bag[swapIdx];
+                    bag[swapIdx] = tmp;
+                }
+
+                // Prevent immediate back-to-back repeat across bag refills
+                if (_lastPlayedIndex.TryGetValue(type, out int lastIdx) && bag[bag.Count - 1] == lastIdx)
+                {
+                    int swapWith = UnityEngine.Random.Range(0, bag.Count - 1);
+                    int tmp = bag[bag.Count - 1];
+                    bag[bag.Count - 1] = bag[swapWith];
+                    bag[swapWith] = tmp;
+                }
+            }
+
+            int pickedIndex = bag[bag.Count - 1];
+            bag.RemoveAt(bag.Count - 1);
+            if (pickedIndex < 0 || pickedIndex >= count)
+            {
+                pickedIndex = UnityEngine.Random.Range(0, count);
+            }
+
+            _lastPlayedIndex[type] = pickedIndex;
+            return pool[pickedIndex];
         }
 
         private static AudioClip CreateProceduralClip(string name, float durationSec, Func<float, float, float> generator)
@@ -483,17 +560,27 @@ namespace PuckUltimateFrisbeeMod
 
                 if (candidateFiles.Count == 0) return;
 
+                // Adaptive remix count per source file so every pool has rich variety without wasting RAM
+                int remixesPerFile = candidateFiles.Count == 1 ? 6 :
+                                     candidateFiles.Count == 2 ? 4 :
+                                     candidateFiles.Count <= 4 ? 3 : 2;
+
                 _soundPools[type].Clear();
 
                 foreach (string path in candidateFiles)
                 {
-                    AudioClip custom = LoadAndTrimWav(path);
-                    if (custom != null)
-                    {
-                        _soundPools[type].Add(custom);
-                        UltimateFrisbeePlugin.ModLogger.Info($"Loaded trimmed SFX [{type}]: {Path.GetFileName(path)}");
-                    }
+                    if (!TryLoadAndTrimWavData(path, out DecodedWavData wavData)) continue;
+
+                    AudioClip baseClip = CreateClipFromWavData(wavData, wavData.Name);
+                    if (baseClip == null) continue;
+
+                    _soundPools[type].Add(baseClip);
+                    AddRemixedClipsToPool(type, wavData, remixesPerFile);
+                    UltimateFrisbeePlugin.ModLogger.Info(
+                        $"Loaded trimmed SFX [{type}]: {Path.GetFileName(path)} (+{remixesPerFile} remixes)");
                 }
+
+                ResetShuffleBag(type);
             }
             catch (Exception ex)
             {
@@ -501,40 +588,439 @@ namespace PuckUltimateFrisbeeMod
             }
         }
 
-        private static AudioClip LoadAndTrimWav(string filePath)
+        // =====================================================================
+        // LOAD-TIME PCM REMIX ENGINE (EQ + Formant + Transient + Micro-Comb)
+        // =====================================================================
+        private static SoundRemixProfile GetRemixProfile(UltimateSoundType type)
         {
-            byte[] bytes = File.ReadAllBytes(filePath);
-            if (bytes.Length < 44) return null;
+            switch (type)
+            {
+                case UltimateSoundType.ThrowSoft:
+                case UltimateSoundType.ThrowFloat:
+                    return new SoundRemixProfile
+                    {
+                        PitchMin = 0.93f, PitchMax = 1.07f,
+                        LowShelfFreqMin = 170f, LowShelfFreqMax = 340f, LowShelfDbMin = -3.0f, LowShelfDbMax = 3.5f,
+                        HighShelfFreqMin = 1500f, HighShelfFreqMax = 3400f, HighShelfDbMin = -4.5f, HighShelfDbMax = 3.0f,
+                        FormantFreqMin = 220f, FormantFreqMax = 760f, FormantQMin = 1.0f, FormantQMax = 1.8f, FormantDbMin = -3.5f, FormantDbMax = 3.5f,
+                        AttackMsMin = 16f, AttackMsMax = 35f, AttackGainMin = 0.85f, AttackGainMax = 1.18f,
+                        MicroDelayMsMin = 1.4f, MicroDelayMsMax = 5.0f, MicroDelayMixMin = 0.04f, MicroDelayMixMax = 0.13f,
+                        DriveMin = 1.00f, DriveMax = 1.16f
+                    };
 
-            int channels = BitConverter.ToInt16(bytes, 22);
+                case UltimateSoundType.ThrowSnap:
+                case UltimateSoundType.ThrowPower:
+                case UltimateSoundType.Throw:
+                    return new SoundRemixProfile
+                    {
+                        PitchMin = 0.92f, PitchMax = 1.09f,
+                        LowShelfFreqMin = 150f, LowShelfFreqMax = 320f, LowShelfDbMin = -3.5f, LowShelfDbMax = 3.5f,
+                        HighShelfFreqMin = 2200f, HighShelfFreqMax = 5000f, HighShelfDbMin = -4.0f, HighShelfDbMax = 4.0f,
+                        FormantFreqMin = 380f, FormantFreqMax = 1600f, FormantQMin = 1.1f, FormantQMax = 2.0f, FormantDbMin = -4.0f, FormantDbMax = 4.0f,
+                        AttackMsMin = 10f, AttackMsMax = 24f, AttackGainMin = 0.85f, AttackGainMax = 1.25f,
+                        MicroDelayMsMin = 1.2f, MicroDelayMsMax = 4.5f, MicroDelayMixMin = 0.05f, MicroDelayMixMax = 0.14f,
+                        DriveMin = 1.00f, DriveMax = 1.28f
+                    };
+
+                case UltimateSoundType.ThrowWobble:
+                    return new SoundRemixProfile
+                    {
+                        PitchMin = 0.91f, PitchMax = 1.10f,
+                        LowShelfFreqMin = 180f, LowShelfFreqMax = 350f, LowShelfDbMin = -3.0f, LowShelfDbMax = 3.0f,
+                        HighShelfFreqMin = 1800f, HighShelfFreqMax = 4200f, HighShelfDbMin = -4.0f, HighShelfDbMax = 4.0f,
+                        FormantFreqMin = 300f, FormantFreqMax = 1200f, FormantQMin = 1.2f, FormantQMax = 2.2f, FormantDbMin = -4.0f, FormantDbMax = 4.0f,
+                        AttackMsMin = 14f, AttackMsMax = 30f, AttackGainMin = 0.88f, AttackGainMax = 1.18f,
+                        MicroDelayMsMin = 1.5f, MicroDelayMsMax = 5.5f, MicroDelayMixMin = 0.06f, MicroDelayMixMax = 0.15f,
+                        DriveMin = 1.00f, DriveMax = 1.20f
+                    };
+
+                case UltimateSoundType.GroundHit:
+                case UltimateSoundType.Footstep:
+                    return new SoundRemixProfile
+                    {
+                        PitchMin = 0.88f, PitchMax = 1.12f,
+                        LowShelfFreqMin = 90f, LowShelfFreqMax = 220f, LowShelfDbMin = -4.0f, LowShelfDbMax = 4.5f,
+                        HighShelfFreqMin = 1200f, HighShelfFreqMax = 3400f, HighShelfDbMin = -5.0f, HighShelfDbMax = 3.5f,
+                        FormantFreqMin = 150f, FormantFreqMax = 900f, FormantQMin = 1.0f, FormantQMax = 2.0f, FormantDbMin = -4.0f, FormantDbMax = 4.0f,
+                        AttackMsMin = 6f, AttackMsMax = 18f, AttackGainMin = 0.80f, AttackGainMax = 1.22f,
+                        MicroDelayMsMin = 1.0f, MicroDelayMsMax = 4.0f, MicroDelayMixMin = 0.04f, MicroDelayMixMax = 0.12f,
+                        DriveMin = 1.00f, DriveMax = 1.22f
+                    };
+
+                case UltimateSoundType.HighFive:
+                case UltimateSoundType.PlayerPat:
+                case UltimateSoundType.ButtPat:
+                    return new SoundRemixProfile
+                    {
+                        PitchMin = 0.90f, PitchMax = 1.11f,
+                        LowShelfFreqMin = 140f, LowShelfFreqMax = 320f, LowShelfDbMin = -4.0f, LowShelfDbMax = 4.0f,
+                        HighShelfFreqMin = 1800f, HighShelfFreqMax = 4800f, HighShelfDbMin = -4.5f, HighShelfDbMax = 4.5f,
+                        FormantFreqMin = 400f, FormantFreqMax = 2400f, FormantQMin = 1.2f, FormantQMax = 2.2f, FormantDbMin = -4.5f, FormantDbMax = 4.5f,
+                        AttackMsMin = 5f, AttackMsMax = 14f, AttackGainMin = 0.82f, AttackGainMax = 1.25f,
+                        MicroDelayMsMin = 0.9f, MicroDelayMsMax = 4.2f, MicroDelayMixMin = 0.06f, MicroDelayMixMax = 0.16f,
+                        DriveMin = 1.00f, DriveMax = 1.30f
+                    };
+
+                default: // Catch, Block, Bobble, Pickup
+                    return new SoundRemixProfile
+                    {
+                        PitchMin = 0.91f, PitchMax = 1.10f,
+                        LowShelfFreqMin = 160f, LowShelfFreqMax = 360f, LowShelfDbMin = -4.0f, LowShelfDbMax = 4.0f,
+                        HighShelfFreqMin = 2000f, HighShelfFreqMax = 5200f, HighShelfDbMin = -4.5f, HighShelfDbMax = 4.5f,
+                        FormantFreqMin = 450f, FormantFreqMax = 2600f, FormantQMin = 1.2f, FormantQMax = 2.4f, FormantDbMin = -4.5f, FormantDbMax = 4.5f,
+                        AttackMsMin = 5f, AttackMsMax = 16f, AttackGainMin = 0.80f, AttackGainMax = 1.26f,
+                        MicroDelayMsMin = 0.8f, MicroDelayMsMax = 3.8f, MicroDelayMixMin = 0.05f, MicroDelayMixMax = 0.16f,
+                        DriveMin = 1.00f, DriveMax = 1.32f
+                    };
+            }
+        }
+
+        private static void AddRemixedClipsToPool(UltimateSoundType type, DecodedWavData source, int remixCount)
+        {
+            if (remixCount <= 0 || source.Samples == null || source.FrameCount < 16) return;
+
+            SoundRemixProfile profile = GetRemixProfile(type);
+            int seed = unchecked(Environment.TickCount ^ (source.Name.GetHashCode() * 397) ^ ((int)type * 919));
+            System.Random rng = new System.Random(seed);
+
+            // Shuffle pitch strata so pitch & brightness vary independently across variants
+            int[] pitchOrder = new int[remixCount];
+            for (int i = 0; i < remixCount; i++) pitchOrder[i] = i;
+            for (int i = remixCount - 1; i > 0; i--)
+            {
+                int j = rng.Next(i + 1);
+                int tmp = pitchOrder[i];
+                pitchOrder[i] = pitchOrder[j];
+                pitchOrder[j] = tmp;
+            }
+
+            float sourceRms = ComputeRms(source.Samples);
+
+            for (int i = 0; i < remixCount; i++)
+            {
+                float pitchStratum = (pitchOrder[i] + (float)rng.NextDouble()) / remixCount;
+                float brightStratum = (i + (float)rng.NextDouble()) / remixCount;
+
+                AudioClip remix = CreateRemixedClip(
+                    source,
+                    sourceRms,
+                    profile,
+                    rng,
+                    pitchStratum,
+                    brightStratum,
+                    $"{source.Name}_rmx{i + 1}");
+
+                if (remix != null)
+                {
+                    _soundPools[type].Add(remix);
+                }
+            }
+        }
+
+        private static float NextRange(System.Random rng, float min, float max)
+        {
+            return min + (float)rng.NextDouble() * (max - min);
+        }
+
+        private static AudioClip CreateRemixedClip(
+            DecodedWavData source,
+            float sourceRms,
+            SoundRemixProfile profile,
+            System.Random rng,
+            float pitchStratum01,
+            float brightStratum01,
+            string clipName)
+        {
+            int channels = Mathf.Max(1, source.Channels);
+            int sampleRate = Mathf.Max(8000, source.SampleRate);
+
+            // 1. Resample for baked pitch/speed variation
+            float pitchRate = Mathf.Lerp(profile.PitchMin, profile.PitchMax, Mathf.Clamp01(pitchStratum01));
+            int outFrames = Mathf.Max(16, Mathf.RoundToInt(source.FrameCount / pitchRate));
+            float[] buffer = new float[outFrames * channels];
+
+            for (int f = 0; f < outFrames; f++)
+            {
+                float srcPos = f * pitchRate;
+                int idx0 = (int)srcPos;
+                int idx1 = idx0 + 1;
+                float frac = srcPos - idx0;
+
+                if (idx0 >= source.FrameCount) idx0 = source.FrameCount - 1;
+                if (idx1 >= source.FrameCount) idx1 = source.FrameCount - 1;
+
+                int baseOut = f * channels;
+                int base0 = idx0 * channels;
+                int base1 = idx1 * channels;
+
+                for (int ch = 0; ch < channels; ch++)
+                {
+                    float s0 = source.Samples[base0 + ch];
+                    float s1 = source.Samples[base1 + ch];
+                    buffer[baseOut + ch] = s0 + (s1 - s0) * frac;
+                }
+            }
+
+            // 2. Transient attack shaping
+            float attackSec = NextRange(rng, profile.AttackMsMin, profile.AttackMsMax) * 0.001f;
+            float attackGain = NextRange(rng, profile.AttackGainMin, profile.AttackGainMax);
+            int attackFrames = Mathf.Min(outFrames, Mathf.RoundToInt(attackSec * sampleRate));
+            if (attackFrames > 1)
+            {
+                for (int f = 0; f < attackFrames; f++)
+                {
+                    float t = (float)f / attackFrames;
+                    float g = Mathf.Lerp(attackGain, 1f, t * t);
+                    int baseIdx = f * channels;
+                    for (int ch = 0; ch < channels; ch++)
+                    {
+                        buffer[baseIdx + ch] *= g;
+                    }
+                }
+            }
+
+            // 3. 3-band EQ coloration (Low-Shelf + Peaking Formant + High-Shelf)
+            float lowFreq = NextRange(rng, profile.LowShelfFreqMin, profile.LowShelfFreqMax);
+            float lowDb = Mathf.Lerp(profile.LowShelfDbMax, profile.LowShelfDbMin, brightStratum01) * 0.65f +
+                          NextRange(rng, profile.LowShelfDbMin, profile.LowShelfDbMax) * 0.35f;
+
+            float highFreq = NextRange(rng, profile.HighShelfFreqMin, profile.HighShelfFreqMax);
+            float highDb = Mathf.Lerp(profile.HighShelfDbMin, profile.HighShelfDbMax, brightStratum01);
+
+            float formantFreq = NextRange(rng, profile.FormantFreqMin, profile.FormantFreqMax);
+            float formantQ = NextRange(rng, profile.FormantQMin, profile.FormantQMax);
+            float formantDb = NextRange(rng, profile.FormantDbMin, profile.FormantDbMax);
+
+            ApplyBiquadInPlace(buffer, outFrames, channels, MakeLowShelf(sampleRate, lowFreq, lowDb));
+            ApplyBiquadInPlace(buffer, outFrames, channels, MakePeakingEq(sampleRate, formantFreq, formantQ, formantDb));
+            ApplyBiquadInPlace(buffer, outFrames, channels, MakeHighShelf(sampleRate, highFreq, highDb));
+
+            // 4. Subtle micro-reflection / comb coloration (hand cupping / outdoor reflection angle)
+            float delayMs = NextRange(rng, profile.MicroDelayMsMin, profile.MicroDelayMsMax);
+            int delayFrames = Mathf.RoundToInt(delayMs * 0.001f * sampleRate);
+            if (delayFrames >= 1 && delayFrames < outFrames - 4)
+            {
+                float delayMix = NextRange(rng, profile.MicroDelayMixMin, profile.MicroDelayMixMax);
+                if (rng.NextDouble() < 0.5) delayMix = -delayMix;
+
+                float[] wet = new float[buffer.Length];
+                Array.Copy(buffer, wet, buffer.Length);
+
+                for (int f = delayFrames; f < outFrames; f++)
+                {
+                    int cur = f * channels;
+                    int prev = (f - delayFrames) * channels;
+                    for (int ch = 0; ch < channels; ch++)
+                    {
+                        wet[cur + ch] += buffer[prev + ch] * delayMix;
+                    }
+                }
+                buffer = wet;
+            }
+
+            // 5. Optional subtle warm soft-clip saturation
+            float drive = NextRange(rng, profile.DriveMin, profile.DriveMax);
+            if (drive > 1.02f)
+            {
+                float norm = 1f / (float)Math.Tanh(drive);
+                for (int i = 0; i < buffer.Length; i++)
+                {
+                    buffer[i] = (float)Math.Tanh(buffer[i] * drive) * norm;
+                }
+            }
+
+            // 6. Match perceived loudness to original clip while avoiding clipping
+            float remixRms = ComputeRms(buffer);
+            if (sourceRms > 1e-5f && remixRms > 1e-5f)
+            {
+                float rmsScale = Mathf.Clamp(sourceRms / remixRms, 0.72f, 1.38f);
+                float maxAbs = 0f;
+                for (int i = 0; i < buffer.Length; i++)
+                {
+                    float v = buffer[i] * rmsScale;
+                    buffer[i] = v;
+                    float a = Mathf.Abs(v);
+                    if (a > maxAbs) maxAbs = a;
+                }
+
+                if (maxAbs > 0.96f)
+                {
+                    float peakScale = 0.96f / maxAbs;
+                    for (int i = 0; i < buffer.Length; i++)
+                    {
+                        buffer[i] *= peakScale;
+                    }
+                }
+            }
+
+            // 7. Click-free micro fade-in (0.5 ms) and fade-out (3 ms)
+            int fadeInFrames = Mathf.Min(outFrames / 4, Mathf.Max(1, Mathf.RoundToInt(0.0005f * sampleRate)));
+            for (int f = 0; f < fadeInFrames; f++)
+            {
+                float g = (float)f / fadeInFrames;
+                int baseIdx = f * channels;
+                for (int ch = 0; ch < channels; ch++) buffer[baseIdx + ch] *= g;
+            }
+
+            int fadeOutFrames = Mathf.Min(outFrames / 3, Mathf.Max(1, Mathf.RoundToInt(0.003f * sampleRate)));
+            for (int f = 0; f < fadeOutFrames; f++)
+            {
+                float g = 1f - ((float)f / fadeOutFrames);
+                int baseIdx = (outFrames - fadeOutFrames + f) * channels;
+                for (int ch = 0; ch < channels; ch++) buffer[baseIdx + ch] *= g;
+            }
+
+            AudioClip clip = AudioClip.Create(clipName, outFrames, channels, sampleRate, false);
+            clip.SetData(buffer, 0);
+            return clip;
+        }
+
+        private static float ComputeRms(float[] samples)
+        {
+            if (samples == null || samples.Length == 0) return 0f;
+            double sumSq = 0.0;
+            for (int i = 0; i < samples.Length; i++)
+            {
+                double s = samples[i];
+                sumSq += s * s;
+            }
+            return (float)Math.Sqrt(sumSq / samples.Length);
+        }
+
+        private static BiquadCoeffs MakePeakingEq(int sampleRate, float freqHz, float q, float gainDb)
+        {
+            float f0 = Mathf.Clamp(freqHz, 40f, sampleRate * 0.42f);
+            float A = Mathf.Pow(10f, gainDb / 40f);
+            float w0 = 2f * Mathf.PI * f0 / sampleRate;
+            float cosW0 = Mathf.Cos(w0);
+            float alpha = Mathf.Sin(w0) / (2f * Mathf.Max(0.3f, q));
+
+            float b0 = 1f + alpha * A;
+            float b1 = -2f * cosW0;
+            float b2 = 1f - alpha * A;
+            float a0 = 1f + alpha / A;
+            float a1 = -2f * cosW0;
+            float a2 = 1f - alpha / A;
+
+            return new BiquadCoeffs { B0 = b0 / a0, B1 = b1 / a0, B2 = b2 / a0, A1 = a1 / a0, A2 = a2 / a0 };
+        }
+
+        private static BiquadCoeffs MakeLowShelf(int sampleRate, float freqHz, float gainDb)
+        {
+            float f0 = Mathf.Clamp(freqHz, 40f, sampleRate * 0.42f);
+            float A = Mathf.Pow(10f, gainDb / 40f);
+            float w0 = 2f * Mathf.PI * f0 / sampleRate;
+            float cosW0 = Mathf.Cos(w0);
+            float alpha = Mathf.Sin(w0) * 0.70710678f;
+            float twoSqrtAAlpha = 2f * Mathf.Sqrt(A) * alpha;
+
+            float b0 = A * ((A + 1f) - (A - 1f) * cosW0 + twoSqrtAAlpha);
+            float b1 = 2f * A * ((A - 1f) - (A + 1f) * cosW0);
+            float b2 = A * ((A + 1f) - (A - 1f) * cosW0 - twoSqrtAAlpha);
+            float a0 = (A + 1f) + (A - 1f) * cosW0 + twoSqrtAAlpha;
+            float a1 = -2f * ((A - 1f) + (A + 1f) * cosW0);
+            float a2 = (A + 1f) + (A - 1f) * cosW0 - twoSqrtAAlpha;
+
+            return new BiquadCoeffs { B0 = b0 / a0, B1 = b1 / a0, B2 = b2 / a0, A1 = a1 / a0, A2 = a2 / a0 };
+        }
+
+        private static BiquadCoeffs MakeHighShelf(int sampleRate, float freqHz, float gainDb)
+        {
+            float f0 = Mathf.Clamp(freqHz, 40f, sampleRate * 0.42f);
+            float A = Mathf.Pow(10f, gainDb / 40f);
+            float w0 = 2f * Mathf.PI * f0 / sampleRate;
+            float cosW0 = Mathf.Cos(w0);
+            float alpha = Mathf.Sin(w0) * 0.70710678f;
+            float twoSqrtAAlpha = 2f * Mathf.Sqrt(A) * alpha;
+
+            float b0 = A * ((A + 1f) + (A - 1f) * cosW0 + twoSqrtAAlpha);
+            float b1 = -2f * A * ((A - 1f) + (A + 1f) * cosW0);
+            float b2 = A * ((A + 1f) + (A - 1f) * cosW0 - twoSqrtAAlpha);
+            float a0 = (A + 1f) - (A - 1f) * cosW0 + twoSqrtAAlpha;
+            float a1 = 2f * ((A - 1f) - (A + 1f) * cosW0);
+            float a2 = (A + 1f) - (A - 1f) * cosW0 - twoSqrtAAlpha;
+
+            return new BiquadCoeffs { B0 = b0 / a0, B1 = b1 / a0, B2 = b2 / a0, A1 = a1 / a0, A2 = a2 / a0 };
+        }
+
+        private static void ApplyBiquadInPlace(float[] buffer, int frameCount, int channels, BiquadCoeffs c)
+        {
+            for (int ch = 0; ch < channels; ch++)
+            {
+                float z1 = 0f;
+                float z2 = 0f;
+                for (int f = 0; f < frameCount; f++)
+                {
+                    int idx = f * channels + ch;
+                    float x = buffer[idx];
+                    float y = c.B0 * x + z1;
+                    z1 = c.B1 * x - c.A1 * y + z2;
+                    z2 = c.B2 * x - c.A2 * y;
+                    buffer[idx] = y;
+                }
+            }
+        }
+
+        private static AudioClip CreateClipFromWavData(DecodedWavData wav, string name)
+        {
+            if (wav.Samples == null || wav.FrameCount <= 0) return null;
+            AudioClip clip = AudioClip.Create(name, wav.FrameCount, wav.Channels, wav.SampleRate, false);
+            clip.SetData(wav.Samples, 0);
+            return clip;
+        }
+
+        private static bool TryLoadAndTrimWavData(string filePath, out DecodedWavData result)
+        {
+            result = default(DecodedWavData);
+            byte[] bytes = File.ReadAllBytes(filePath);
+            if (bytes.Length < 44) return false;
+
+            int audioFormat = BitConverter.ToInt16(bytes, 20);
+            int channels = Mathf.Max(1, (int)BitConverter.ToInt16(bytes, 22));
             int sampleRate = BitConverter.ToInt32(bytes, 24);
             int bitsPerSample = BitConverter.ToInt16(bytes, 34);
+            int bytesPerSample = bitsPerSample / 8;
+            if (bytesPerSample <= 0) return false;
 
             int pos = 12;
             while (pos < bytes.Length - 8)
             {
                 string chunkId = System.Text.Encoding.ASCII.GetString(bytes, pos, 4);
                 int chunkSize = BitConverter.ToInt32(bytes, pos + 4);
+                if (chunkSize < 0) return false;
 
                 if (chunkId == "data")
                 {
                     pos += 8;
-                    int bytesPerSample = bitsPerSample / 8;
-                    int totalRawSamples = chunkSize / bytesPerSample;
-                    int frameCount = totalRawSamples / Mathf.Max(1, channels);
+                    int availableBytes = Mathf.Min(chunkSize, bytes.Length - pos);
+                    int totalRawSamples = availableBytes / bytesPerSample;
+                    int frameCount = totalRawSamples / channels;
+                    if (frameCount <= 0) return false;
 
-                    float[] rawData = new float[totalRawSamples];
+                    float[] rawData = new float[frameCount * channels];
 
-                    for (int i = 0; i < totalRawSamples && (pos + i * bytesPerSample + 1) < bytes.Length; i++)
+                    for (int i = 0; i < rawData.Length; i++)
                     {
-                        if (bitsPerSample == 16)
+                        int offset = pos + i * bytesPerSample;
+                        if (offset + bytesPerSample > bytes.Length) break;
+
+                        if (bitsPerSample == 16 && audioFormat == 1)
                         {
-                            short s = BitConverter.ToInt16(bytes, pos + i * 2);
-                            rawData[i] = s / 32768f;
+                            rawData[i] = BitConverter.ToInt16(bytes, offset) / 32768f;
                         }
-                        else if (bitsPerSample == 8)
+                        else if (bitsPerSample == 8 && audioFormat == 1)
                         {
-                            rawData[i] = (bytes[pos + i] - 128) / 128f;
+                            rawData[i] = (bytes[offset] - 128) / 128f;
+                        }
+                        else if (bitsPerSample == 24 && audioFormat == 1)
+                        {
+                            int s24 = bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16);
+                            if ((s24 & 0x800000) != 0) s24 |= unchecked((int)0xFF000000);
+                            rawData[i] = s24 / 8388608f;
+                        }
+                        else if (bitsPerSample == 32 && audioFormat == 3)
+                        {
+                            rawData[i] = Mathf.Clamp(BitConverter.ToSingle(bytes, offset), -1f, 1f);
                         }
                     }
 
@@ -558,18 +1044,26 @@ namespace PuckUltimateFrisbeeMod
                     }
 
                     int trimmedFrameCount = frameCount - firstAudibleFrame;
-                    int trimmedSampleCount = trimmedFrameCount * channels;
-                    float[] trimmedData = new float[trimmedSampleCount];
-                    Array.Copy(rawData, firstAudibleFrame * channels, trimmedData, 0, trimmedSampleCount);
+                    if (trimmedFrameCount <= 0) return false;
 
-                    AudioClip clip = AudioClip.Create(Path.GetFileNameWithoutExtension(filePath), trimmedFrameCount, channels, sampleRate, false);
-                    clip.SetData(trimmedData, 0);
-                    return clip;
+                    float[] trimmedData = new float[trimmedFrameCount * channels];
+                    Array.Copy(rawData, firstAudibleFrame * channels, trimmedData, 0, trimmedData.Length);
+
+                    result = new DecodedWavData
+                    {
+                        Name = Path.GetFileNameWithoutExtension(filePath),
+                        Samples = trimmedData,
+                        FrameCount = trimmedFrameCount,
+                        Channels = channels,
+                        SampleRate = sampleRate
+                    };
+                    return true;
                 }
-                pos += 8 + chunkSize;
+
+                pos += 8 + chunkSize + (chunkSize & 1);
             }
 
-            return null;
+            return false;
         }
     }
 

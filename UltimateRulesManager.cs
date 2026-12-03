@@ -292,6 +292,9 @@ namespace PuckUltimateFrisbeeMod
             public bool RequireFreshLmbPress = false;
             public float ArmStartTime = 0f;
 
+            public bool HasCommittedOverhead = false;
+            public UltimateThrowType CommittedOverheadType = UltimateThrowType.Hammer;
+
             public Vector3 PrevLocalHand = Vector3.zero;
             public Vector3 PrevWorldHandPos = Vector3.zero;
             public Vector3 PrevBodyPos = Vector3.zero;
@@ -318,8 +321,10 @@ namespace PuckUltimateFrisbeeMod
             private Vector3 _deepestCoilHand = Vector3.zero;
             private Vector2 _deepestCoilAngle = Vector2.zero;
             private float _lastWhipPeakTime = -999f;
+            private float _lastAngularWhipPeakTime = -999f;
             private float _lastTravelPeakTime = -999f;
             private float _lastSwingPeakTime = -999f;
+            private float _lastOverheadActiveTime = -999f;
             private UltimateThrowType _lastThrowType = UltimateThrowType.Backhand;
 
             public void OnCatchOrPickup(Player holder)
@@ -344,6 +349,13 @@ namespace PuckUltimateFrisbeeMod
                 ArmStartTime = Time.time;
                 _lastThrowType = throwType;
 
+                if (throwType == UltimateThrowType.Hammer || throwType == UltimateThrowType.Scoober)
+                {
+                    HasCommittedOverhead = true;
+                    CommittedOverheadType = throwType;
+                    _lastOverheadActiveTime = Time.time;
+                }
+
                 if (body != null && stick != null)
                 {
                     Vector3 worldHand = GetHandWorldPosition(stick);
@@ -356,8 +368,54 @@ namespace PuckUltimateFrisbeeMod
                 _deepestCoilAngle = stickAngle;
                 PrevBladeAngle = bladeAngle;
                 _lastWhipPeakTime = Time.time;
+                _lastAngularWhipPeakTime = Time.time;
                 _lastTravelPeakTime = Time.time;
                 _lastSwingPeakTime = Time.time;
+            }
+
+            public UltimateThrowType ResolveThrowTypeDuringArm(Player holder, UltimateThrowType detectedType, ref float spinSign)
+            {
+                if (!IsArmed || holder == null || holder.PlayerBody == null || holder.Stick == null)
+                {
+                    return detectedType;
+                }
+
+                bool isLeft = holder.Handedness != null && holder.Handedness.Value == PlayerHandedness.Left;
+
+                if (detectedType == UltimateThrowType.Hammer || detectedType == UltimateThrowType.Scoober)
+                {
+                    HasCommittedOverhead = true;
+                    CommittedOverheadType = detectedType;
+                    _lastOverheadActiveTime = Time.time;
+                    return detectedType;
+                }
+
+                // Keep Hammer committed through the natural downward follow-through arc so whipping
+                // past -11 deg pitch doesn't abruptly convert a Hammer into a Forehand right before release.
+                if (HasCommittedOverhead && CommittedOverheadType == UltimateThrowType.Hammer)
+                {
+                    Vector2 stickAngle = holder.PlayerInput != null
+                        ? (NetworkRoles.IsServer
+                            ? holder.PlayerInput.StickRaycastOriginAngleInput.ServerValue
+                            : holder.PlayerInput.StickRaycastOriginAngleInput.ClientValue)
+                        : Vector2.zero;
+
+                    Vector3 localHand = holder.PlayerBody.transform.InverseTransformPoint(GetHandWorldPosition(holder.Stick));
+                    float domSign = isLeft ? -1f : 1f;
+                    float sideX = localHand.x * domSign;
+
+                    bool activeStroke = (PeakTravel >= 0.12f || PeakWhip >= 0.16f || PeakAngularWhip >= 0.22f ||
+                                         (Time.time - _lastOverheadActiveTime) <= 0.35f);
+                    if (activeStroke && stickAngle.x <= 16f && sideX >= -0.14f)
+                    {
+                        spinSign = isLeft ? 1f : -1f;
+                        return UltimateThrowType.Hammer;
+                    }
+
+                    HasCommittedOverhead = false;
+                }
+
+                return detectedType;
             }
 
             public void UpdateArm(
@@ -502,6 +560,11 @@ namespace PuckUltimateFrisbeeMod
                         _deepestCoilHand.y = localHand.y;
                         updatedDeepest = true;
                     }
+                    if (rawLocalVel.z <= 0.25f && localHand.x * domSign > _deepestCoilHand.x * domSign)
+                    {
+                        _deepestCoilHand.x = localHand.x;
+                        updatedDeepest = true;
+                    }
                 }
                 if (updatedDeepest)
                 {
@@ -584,16 +647,20 @@ namespace PuckUltimateFrisbeeMod
                         break;
 
                     case UltimateThrowType.Hammer:
-                        directionalSpeed = Mathf.Sqrt(fwdVel * fwdVel + (SmoothedLocalVel.y * 0.65f) * (SmoothedLocalVel.y * 0.65f));
                         {
+                            float downVel = Mathf.Max(0f, -SmoothedLocalVel.y);
+                            float hammerLatVel = Mathf.Max(sweepInwardVel * 0.85f, Mathf.Abs(SmoothedLocalVel.x) * 0.60f);
+                            directionalSpeed = Mathf.Sqrt(fwdVel * fwdVel + downVel * downVel + hammerLatVel * hammerLatVel);
+
                             float tz = Mathf.Max(0f, fromCoil.z);
-                            float ty = Mathf.Abs(fromCoil.y) * 0.55f;
-                            forwardTravel = Mathf.Sqrt(tz * tz + ty * ty);
+                            float ty = Mathf.Max(0f, -fromCoil.y) * 0.95f;
+                            float tx = Mathf.Max(Mathf.Max(0f, -fromCoil.x * domSign) * 0.80f, Mathf.Abs(fromCoil.x) * 0.55f);
+                            forwardTravel = Mathf.Sqrt(tz * tz + ty * ty + tx * tx);
                         }
-                        fullStrokeDist = 0.60f;
-                        fullSweepDeg = 58f;
-                        linearMaxSpeed = 5.6f;
-                        angularMaxDegSec = 540f;
+                        fullStrokeDist = 0.34f;
+                        fullSweepDeg = 28f;
+                        linearMaxSpeed = 3.6f;
+                        angularMaxDegSec = 310f;
                         break;
 
                     default: // Scoober
@@ -658,7 +725,15 @@ namespace PuckUltimateFrisbeeMod
                     PeakWhip = Mathf.Max(instantWhip, PeakWhip * whipDecay);
                 }
 
-                PeakAngularWhip = Mathf.Max(angularScore, PeakAngularWhip * Mathf.Exp(-dt * 2.5f));
+                if (angularScore >= PeakAngularWhip)
+                {
+                    PeakAngularWhip = angularScore;
+                    _lastAngularWhipPeakTime = Time.time;
+                }
+                else if (Time.time - _lastAngularWhipPeakTime > WhipPeakHoldSeconds)
+                {
+                    PeakAngularWhip = Mathf.Max(angularScore, PeakAngularWhip * Mathf.Exp(-dt * 2.5f));
+                }
 
                 // 3. OFF-AXIS TORQUE (WOBBLE) FROM SWING PLANE & JERKINESS
                 float handSpeed = SmoothedLocalVel.magnitude;
@@ -736,7 +811,10 @@ namespace PuckUltimateFrisbeeMod
                         break;
 
                     case UltimateThrowType.Hammer:
-                        whipContribution = PeakWhip * (0.29f + 0.27f * PeakCoil);
+                        {
+                            float hammerSnap = Mathf.Max(PeakWhip, PeakAngularWhip * Mathf.Lerp(0.45f, 1.0f, PeakTravel));
+                            whipContribution = hammerSnap * (0.34f + 0.30f * PeakCoil);
+                        }
                         break;
 
                     default: // Scoober
@@ -760,7 +838,6 @@ namespace PuckUltimateFrisbeeMod
                 if (baseAimForward.sqrMagnitude < 0.001f) baseAimForward = Vector3.forward;
                 baseAimForward.Normalize();
 
-                // Prefer the responsive world-space release swing vector (with brief peak hold)
                 Vector3 swingVel = ReleaseSwingVector.sqrMagnitude > SmoothedHorizWorldVel.sqrMagnitude
                     ? ReleaseSwingVector
                     : SmoothedHorizWorldVel;
@@ -771,7 +848,6 @@ namespace PuckUltimateFrisbeeMod
                     return baseAimForward;
                 }
 
-                // Decompose into forward push and lateral side vector
                 Vector3 baseRight = Vector3.Cross(Vector3.up, baseAimForward);
                 float forwardComp = Vector3.Dot(swingVel, baseAimForward);
                 float sideComp = Vector3.Dot(swingVel, baseRight);
@@ -784,15 +860,12 @@ namespace PuckUltimateFrisbeeMod
 
                 float effectiveSide = Mathf.Sign(sideComp) * (absSide - SwingDirectionDeadzone);
 
-                // Damp accidental releases made mid-backswing (actively pulling straight away from target)
                 if (forwardComp < -0.6f)
                 {
                     float backswingDamp = Mathf.Lerp(1.0f, 0.30f, Mathf.Clamp01((-forwardComp - 0.6f) / 2.4f));
                     effectiveSide *= backswingDamp;
                 }
 
-                // Combine aim forward with the lateral swing side vector:
-                // Pushing forward stabilizes the line; whipping sideways deflects along the swing arc
                 float forwardRef = 4.0f + Mathf.Max(0f, forwardComp) * 0.65f;
                 Vector3 combinedDir = (baseAimForward * forwardRef) + (baseRight * (effectiveSide * SwingSideInfluence));
 
@@ -804,6 +877,7 @@ namespace PuckUltimateFrisbeeMod
             public void Reset()
             {
                 IsArmed = false;
+                HasCommittedOverhead = false;
                 StrokeDistance = 0f;
                 PeakTravel = 0f;
                 CoilSweepDeg = 0f;
@@ -823,8 +897,10 @@ namespace PuckUltimateFrisbeeMod
                 _deepestCoilHand = Vector3.zero;
                 _deepestCoilAngle = Vector2.zero;
                 _lastWhipPeakTime = -999f;
+                _lastAngularWhipPeakTime = -999f;
                 _lastTravelPeakTime = -999f;
                 _lastSwingPeakTime = -999f;
+                _lastOverheadActiveTime = -999f;
             }
         }
 
@@ -1410,9 +1486,17 @@ namespace PuckUltimateFrisbeeMod
                         }
                     }
 
-                    rb.isKinematic = true;
+                   rb.isKinematic = true;
+
+                    ulong clientId = holder.OwnerClientId;
+                    if (!UltimateRulesManager.WindupTrackers.TryGetValue(clientId, out var tracker))
+                    {
+                        tracker = new UltimateRulesManager.ThrowMotionTracker();
+                        UltimateRulesManager.WindupTrackers[clientId] = tracker;
+                    }
 
                     UltimateThrowType throwType = UltimateRulesManager.DetermineThrowType(holder, out float spinSign);
+                    throwType = tracker.ResolveThrowTypeDuringArm(holder, throwType, ref spinSign);
                     sbyte spinByte = (sbyte)(spinSign >= 0f ? 1 : -1);
 
                     ulong discNetId = (__instance.NetworkObject != null) ? __instance.NetworkObjectId : 0UL;
@@ -1436,13 +1520,6 @@ namespace PuckUltimateFrisbeeMod
                     aimForward.Normalize();
 
                     float hyzerAngle = holder.Stick.BladeAngle * UltimateVisualTuning.WristRollMultiplier;
-
-                    ulong clientId = holder.OwnerClientId;
-                    if (!UltimateRulesManager.WindupTrackers.TryGetValue(clientId, out var tracker))
-                    {
-                        tracker = new UltimateRulesManager.ThrowMotionTracker();
-                        UltimateRulesManager.WindupTrackers[clientId] = tracker;
-                    }
 
                     bool isLmbClutchHeld = UltimateDiveMod.ClientThrowClutchHeld.TryGetValue(clientId, out bool held) && held;
                     Vector2 currentStickAngle = holder.PlayerInput.StickRaycastOriginAngleInput.ServerValue;
@@ -1649,14 +1726,6 @@ namespace PuckUltimateFrisbeeMod
 
                         PlayerTeam playerTeam = UltimateRulesManager.GetTeam(player);
 
-                        if (player == UltimateRulesManager.LastThrower)
-                        {
-                            if (timeSinceRelease < 0.35f && !UltimateRulesManager.WasTippedInFlight)
-                                continue;
-                            if (UltimateRulesManager.WasDefensiveBlock)
-                                continue;
-                        }
-
                         Vector3 handPos = UltimateRulesManager.GetHandWorldPosition(player.Stick, out _, out Vector3 shaftDir);
                         Vector3 bodyBasePos = player.PlayerBody.transform.position;
                         bool isDiving = UltimateDiveMod.IsPlayerDiving(player);
@@ -1726,6 +1795,14 @@ namespace PuckUltimateFrisbeeMod
                         }
 
                         // 2. AIRBORNE INTERACTIONS (collect all candidates first, resolve after loop)
+                        if (player == UltimateRulesManager.LastThrower)
+                        {
+                            if (timeSinceRelease < 0.35f && !UltimateRulesManager.WasTippedInFlight)
+                                continue;
+                            if (UltimateRulesManager.WasDefensiveBlock)
+                                continue;
+                        }
+
                         if (!isWarmup && UltimateRulesManager.IsCurrentThrowPull && !UltimateRulesManager.WasTippedInFlight && playerTeam == UltimateRulesManager.PullingTeam)
                             continue;
 
@@ -1927,12 +2004,16 @@ namespace PuckUltimateFrisbeeMod
                         if (!isWarmup)
                         {
                             bool wasPull = UltimateRulesManager.IsCurrentThrowPull;
+                            bool wasDroppedPull = wasPull && UltimateRulesManager.WasTippedInFlight &&
+                                                  UltimateRulesManager.LastDeflector != null &&
+                                                  UltimateRulesManager.GetTeam(UltimateRulesManager.LastDeflector) != UltimateRulesManager.PullingTeam;
                             AnnounceTurnover(isOutOfBounds: false, outOfBoundsCrossingSpot: discPos);
 
-                            if (!wasPull && Mathf.Abs(discPos.z) > UltimateRulesManager.EndzoneZThreshold)
+                            if ((!wasPull || wasDroppedPull) && Mathf.Abs(discPos.z) > UltimateRulesManager.EndzoneZThreshold)
                             {
                                 UltimateRulesManager.IsDiscInFlight = false;
                                 UltimateRulesManager.IsDiscTumblingOnGround = false;
+                                UltimateRulesManager.IsCurrentThrowPull = false;
                                 FlattenAndFreezeDiscOnGround(__instance, rb, GetLegalFieldSpotAfterTurnover(discPos));
                                 return;
                             }
@@ -1954,9 +2035,12 @@ namespace PuckUltimateFrisbeeMod
                         }
 
                         bool wasPull = UltimateRulesManager.IsCurrentThrowPull;
+                        bool wasDroppedPull = wasPull && UltimateRulesManager.WasTippedInFlight &&
+                                              UltimateRulesManager.LastDeflector != null &&
+                                              UltimateRulesManager.GetTeam(UltimateRulesManager.LastDeflector) != UltimateRulesManager.PullingTeam;
                         UltimateRulesManager.IsCurrentThrowPull = false;
 
-                        if (wasPull)
+                        if (wasPull && !wasDroppedPull)
                         {
                             Vector3 pullSpot = GetOutOfBoundsPullSpot(discPos, UltimateRulesManager.OffensiveTeam);
                             UltimateRulesManager.BroadcastAnnouncement($"PULL ROLLED OUT OF BOUNDS! Centered at (X=0, Z={pullSpot.z:F0}m) for {UltimateRulesManager.OffensiveTeam}!", "#ffe97f");
@@ -2543,6 +2627,9 @@ namespace PuckUltimateFrisbeeMod
                 {
                     UltimateRulesManager.LastTurnoverTeam = deflectorTeam;
                     UltimateRulesManager.OffensiveTeam = UltimateRulesManager.PullingTeam;
+                    UltimateRulesManager.LastThrower = null;
+                    UltimateRulesManager.SecondLastThrower = null;
+                    UltimateRulesManager.WasDefensiveBlock = false;
                     UltimateRulesManager.BroadcastAnnouncement($"DROPPED PULL by {UltimateRulesManager.LastDeflector.Username.Value}! TURNOVER -> {UltimateRulesManager.OffensiveTeam} Disc!", "#e74c3c");
                     return;
                 }
@@ -2750,6 +2837,7 @@ namespace PuckUltimateFrisbeeMod
             UltimateRulesManager.ForcedGroundSpot = groundSpot;
             UltimateRulesManager.IsDiscInFlight = false;
             UltimateRulesManager.IsDiscTumblingOnGround = false;
+            UltimateRulesManager.WasDefensiveBlock = false;
 
             bool alreadyFrozenAtSpot =
                 rb.isKinematic &&
@@ -2955,7 +3043,12 @@ namespace PuckUltimateFrisbeeMod
 
         private static void ApplyAirborneDeflection(Puck disc, Rigidbody rb, Player deflector, Vector3 contactCenter, bool isHandTip, float bladeFactor = 0.5f)
         {
-            bool isDefensivePlay = UltimateRulesManager.LastThrower != null &&
+            bool isReceiverBobblingPull = !UltimateRulesManager.IsWarmup &&
+                                          UltimateRulesManager.IsCurrentThrowPull &&
+                                          UltimateRulesManager.GetTeam(deflector) != UltimateRulesManager.PullingTeam;
+
+            bool isDefensivePlay = !isReceiverBobblingPull &&
+                                   UltimateRulesManager.LastThrower != null &&
                                    UltimateRulesManager.AreOpponents(deflector, UltimateRulesManager.LastThrower);
 
             UltimateRulesManager.WasTippedInFlight = true;
