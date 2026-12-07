@@ -626,20 +626,38 @@ namespace PuckUltimateFrisbeeMod
             }
             catch { }
 
-            // 4. Puck's InputManager singleton & any MonoBehaviour with "Input" in its type name
+            // 4. Puck's static InputManager fields & any singleton fallback
+            try
+            {
+                if (_inputManagerType == null)
+                {
+                    _lookedUpInputManagerType = true;
+                    _inputManagerType = AccessTools.TypeByName("InputManager") ?? typeof(InputManager);
+                }
+                const BindingFlags staticFlags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+                foreach (var f in _inputManagerType.GetFields(staticFlags))
+                {
+                    object val = null;
+                    try { val = f.GetValue(null); } catch { continue; }
+                    if (val != null)
+                        CollectActionsRecursive(val, f.Name, 1, visitedObjects, allSeenActions);
+                }
+            }
+            catch { }
+
             object inputMgr = GetInputManagerInstance();
             if (inputMgr != null)
             {
                 CollectActionsRecursive(inputMgr, null, 0, visitedObjects, allSeenActions);
             }
 
-            // 5. Local Player's Puck PlayerInput / PlayerCamera / PlayerController
-            if (localPlayer == null && MonoBehaviourSingleton<PlayerManager>.Instance != null)
+            // 5. Local Player's Puck PlayerInput / PlayerCamera / Player
+            if (localPlayer == null)
             {
                 var nm = Unity.Netcode.NetworkManager.Singleton;
                 if (nm != null && nm.IsClient)
                 {
-                    localPlayer = MonoBehaviourSingleton<PlayerManager>.Instance.GetPlayerByClientId(nm.LocalClientId);
+                    localPlayer = PlayerRegistry.GetPlayerByClientId(nm.LocalClientId);
                 }
             }
 
@@ -647,7 +665,7 @@ namespace PuckUltimateFrisbeeMod
             {
                 CollectActionsRecursive(localPlayer.PlayerInput, null, 0, visitedObjects, allSeenActions);
                 CollectActionsRecursive(localPlayer.PlayerCamera, null, 0, visitedObjects, allSeenActions);
-                CollectActionsRecursive(localPlayer.GetComponent(typeof(PlayerController)), null, 0, visitedObjects, allSeenActions);
+                CollectActionsRecursive(localPlayer, null, 0, visitedObjects, allSeenActions);
             }
 
             if (!_loggedFullInventory)

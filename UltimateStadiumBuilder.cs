@@ -13,7 +13,7 @@ namespace PuckUltimateFrisbeeMod
     // =========================================================================
     // REMOVE RINK BOARDS/GLASS & SPAWN GRASS STADIUM FIELD (Level)
     // =========================================================================
-    [HarmonyPatch(typeof(Goal), "Server_OnPuckEnterGoal")]
+    [HarmonyPatch(typeof(Goal), "Server_ReportPuckEntered")]
     public static class Goal_DisableHockeyGoalTrigger_Patch
     {
         [HarmonyPrefix]
@@ -238,17 +238,17 @@ namespace PuckUltimateFrisbeeMod
 
                     pp.transform.position = new Vector3(xOffset, 0.1f, teamZ);
                     pp.transform.rotation = Quaternion.LookRotation(new Vector3(0f, 0f, isBlue ? -1f : 1f), Vector3.up);
-
-                    // 3. Refresh the UI button label if UIPositionSelect is active
-                    if (uiPosSelect != null)
-                    {
-                        uiPosSelect.StylePosition(pp);
-                    }
                 }
             }
 
             SetupTeamLineup(bluePositions, true);
             SetupTeamLineup(redPositions, false);
+
+            // Refresh UIPositionSelect labels if active
+            if (uiPosSelect != null)
+            {
+                AccessTools.Method(typeof(UIView), "MarkDirty")?.Invoke(uiPosSelect, null);
+            }
         }
 
         private static void DisableRenderersAndNonGroundColliders(GameObject root, float groundY, Transform protectedGrassRoot)
@@ -422,12 +422,9 @@ namespace PuckUltimateFrisbeeMod
                 fenceSegmentsBuilt++;
             }
 
-            if (MonoBehaviourSingleton<PuckManager>.Instance != null)
+            foreach (var p in PuckRegistry.GetPucks(true))
             {
-                foreach (var p in MonoBehaviourSingleton<PuckManager>.Instance.GetPucks(true))
-                {
-                    IgnoreFenceCollisionsForDisc(p);
-                }
+                IgnoreFenceCollisionsForDisc(p);
             }
 
             UltimateFrisbeePlugin.ModLogger.Info($"Built {fenceSegmentsBuilt} low Fence barrier colliders (open air above fence for OI throws).");
@@ -685,11 +682,12 @@ namespace PuckUltimateFrisbeeMod
     [HarmonyPatch(typeof(UIMinimap))]
     public static class UIMinimap_Hide_Patch
     {
-        [HarmonyPatch("Show")]
+        private static readonly MethodInfo _hideViewMethod = AccessTools.Method(typeof(UIView), "HideView");
+
+        [HarmonyPatch("ShouldBeVisible", MethodType.Getter)]
         [HarmonyPrefix]
-        public static bool ShowPrefix(UIMinimap __instance, ref bool __result)
+        public static bool ShouldBeVisiblePrefix(ref bool __result)
         {
-            __instance.Hide();
             __result = false;
             return false;
         }
@@ -700,7 +698,7 @@ namespace PuckUltimateFrisbeeMod
         {
             if (__instance.IsVisible)
             {
-                __instance.Hide();
+                _hideViewMethod?.Invoke(__instance, null);
             }
             return false;
         }

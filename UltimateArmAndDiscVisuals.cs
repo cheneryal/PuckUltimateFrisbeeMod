@@ -606,7 +606,7 @@ namespace PuckUltimateFrisbeeMod
                 }
                 if (!showFirstPersonArm) return;
 
-                bool isLeft = ownerPlayer != null && ownerPlayer.Handedness != null && ownerPlayer.Handedness.Value == PlayerHandedness.Left;
+                bool isLeft = ownerPlayer != null && ownerPlayer.Handedness == PlayerHandedness.Left;
 
                 // --- Smooth LMB Grip-Squeeze & Release-Snap Animation State ---
                 bool isLocalOwner = ownerPlayer != null && ownerPlayer.IsLocalPlayer;
@@ -884,7 +884,7 @@ namespace PuckUltimateFrisbeeMod
             public static void ComputeHandGripTransform(Player holder, sbyte throwStyle, out Vector3 discPos, out Quaternion discRot)
             {
                 Stick stick = holder.Stick;
-                bool isLeft = holder.Handedness != null && holder.Handedness.Value == PlayerHandedness.Left;
+                bool isLeft = holder.Handedness == PlayerHandedness.Left;
 
                 // Check if this player is being viewed in 3rd-Person with our Full-Body Athlete Rig!
                 bool isFirstPersonLocal = UltimatePlayerIKBridge.IsLocalPlayerInFirstPerson(holder, holder.PlayerBody);
@@ -1042,7 +1042,7 @@ namespace PuckUltimateFrisbeeMod
             {
                 if (Disc == null) return;
 
-                bool isReplayDisc = Disc.IsReplay != null && Disc.IsReplay.Value;
+                bool isReplayDisc = Disc.IsReplay;
 
                 ulong discNetId = (Disc.NetworkObject != null) ? Disc.NetworkObjectId : 0UL;
                 ulong holderId = ulong.MaxValue;
@@ -1065,7 +1065,7 @@ namespace PuckUltimateFrisbeeMod
 
                 
 
-                bool isHeld = (holderId != ulong.MaxValue && MonoBehaviourSingleton<PlayerManager>.Instance != null);
+                bool isHeld = (holderId != ulong.MaxValue);
 
                 float dt = Mathf.Max(0.0001f, Time.deltaTime);
                 float instantSpeed = Vector3.Distance(Disc.transform.position, _lastFrameWorldPos) / dt;
@@ -1127,7 +1127,7 @@ namespace PuckUltimateFrisbeeMod
                     return;
                 }
 
-                Player holder = MonoBehaviourSingleton<PlayerManager>.Instance.GetPlayerByClientId(holderId);
+                Player holder = PlayerRegistry.GetPlayerByClientId(holderId);
                 if (holder == null || !holder.IsCharacterSpawned || holder.Stick == null || holder.PlayerBody == null)
                 {
                     UpdateGroundShadow(false);
@@ -1384,9 +1384,9 @@ namespace PuckUltimateFrisbeeMod
                     __instance.StickCollider.enabled = false;
                 }
 
-                if (__instance.IceCollider != null && MonoBehaviourSingleton<PlayerManager>.Instance != null)
+                if (__instance.IceCollider != null)
                 {
-                    foreach (var p in MonoBehaviourSingleton<PlayerManager>.Instance.GetPlayers(true))
+                    foreach (var p in PlayerRegistry.GetPlayers(true))
                     {
                         if (p.PlayerBody != null)
                         {
@@ -1426,7 +1426,7 @@ namespace PuckUltimateFrisbeeMod
                 if (__instance == null) return;
 
                 // Never let a replay puck despawn wipe live possession!
-                if (__instance.IsReplay != null && __instance.IsReplay.Value) return;
+                if (__instance.IsReplay) return;
 
                 ulong discNetId = (__instance.NetworkObject != null) ? __instance.NetworkObjectId : 0UL;
                 UltimateNetworkSync.OnDiscDespawned(discNetId);

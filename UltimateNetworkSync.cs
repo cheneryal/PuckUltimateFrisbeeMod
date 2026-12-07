@@ -50,8 +50,7 @@ namespace PuckUltimateFrisbeeMod
 
         public static Puck GetPreferredDiscForClient(ulong clientId)
         {
-            if (MonoBehaviourSingleton<PuckManager>.Instance == null) return null;
-            var pucks = MonoBehaviourSingleton<PuckManager>.Instance.GetPucks(false);
+            var pucks = PuckRegistry.GetPucks(false);
             if (pucks == null || pucks.Count == 0) return null;
 
             // In an actual match (Single Disc), always return the match disc
@@ -90,7 +89,7 @@ namespace PuckUltimateFrisbeeMod
             }
 
             // 4. Fallback: Find the closest disc to this player
-            Player player = MonoBehaviourSingleton<PlayerManager>.Instance?.GetPlayerByClientId(clientId);
+            Player player = PlayerRegistry.GetPlayerByClientId(clientId);
             if (player != null && player.PlayerBody != null)
             {
                 Vector3 playerPos = player.PlayerBody.transform.position;
@@ -152,8 +151,7 @@ namespace PuckUltimateFrisbeeMod
             }
 
             // Client-side: ONLY trust entries matching a live, currently spawned non-replay Puck
-            if (MonoBehaviourSingleton<PuckManager>.Instance == null) return false;
-            var livePucks = MonoBehaviourSingleton<PuckManager>.Instance.GetPucks(false);
+            var livePucks = PuckRegistry.GetPucks(false);
             if (livePucks == null || livePucks.Count == 0) return false;
 
             bool isWarmup = UltimateRulesManager.IsWarmup;
@@ -161,7 +159,7 @@ namespace PuckUltimateFrisbeeMod
             {
                 Puck p = livePucks[i];
                 if (p == null || !p.IsSpawned || p.NetworkObject == null) continue;
-                if (p.IsReplay != null && p.IsReplay.Value) continue;
+                if (p.IsReplay) continue;
 
                 if (ClientDiscStates.TryGetValue(p.NetworkObjectId, out var entry))
                 {
@@ -296,16 +294,15 @@ namespace PuckUltimateFrisbeeMod
             var nm = NetworkManager.Singleton;
             if (nm == null || !nm.IsServer || nm.CustomMessagingManager == null) return;
             if (targetClientId == NetworkManager.ServerClientId) return; // Listen server host already has state
-            if (MonoBehaviourSingleton<PuckManager>.Instance == null) return;
 
-            var pucks = MonoBehaviourSingleton<PuckManager>.Instance.GetPucks(false);
+            var pucks = PuckRegistry.GetPucks(false);
             if (pucks == null) return;
 
             for (int i = 0; i < pucks.Count; i++)
             {
                 Puck p = pucks[i];
                 if (p == null || !p.IsSpawned || p.NetworkObject == null) continue;
-                if (p.IsReplay != null && p.IsReplay.Value) continue;
+                if (p.IsReplay) continue;
 
                 Player holder = null;
                 sbyte throwStyle = 1;
@@ -400,8 +397,8 @@ namespace PuckUltimateFrisbeeMod
         [HarmonyPrepare]
         public static bool Prepare()
         {
-            // Find any method on PuckManager that returns a single Puck and takes a ulong or Player
-            foreach (var m in AccessTools.GetDeclaredMethods(typeof(PuckManager)))
+            // B1572 moved GetPlayerPuck from PuckManager to PuckRegistry
+            foreach (var m in AccessTools.GetDeclaredMethods(typeof(PuckRegistry)))
             {
                 if (m.ReturnType == typeof(Puck) && m.Name.Contains("PlayerPuck"))
                 {
@@ -452,8 +449,8 @@ namespace PuckUltimateFrisbeeMod
         [HarmonyPrepare]
         public static bool Prepare()
         {
-            // Safely find GetPuck (e.g., GetPuck(bool isReplay = false)) without crashing if signature varies
-            foreach (var m in AccessTools.GetDeclaredMethods(typeof(PuckManager)))
+            // B1572 moved GetPuck from PuckManager to PuckRegistry
+            foreach (var m in AccessTools.GetDeclaredMethods(typeof(PuckRegistry)))
             {
                 if (m.ReturnType == typeof(Puck) && m.Name == "GetPuck")
                 {

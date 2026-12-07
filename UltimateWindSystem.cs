@@ -1773,9 +1773,14 @@ namespace PuckUltimateFrisbeeMod
                 }
             }
 
-            UIManager uiMgr = MonoBehaviourSingleton<UIManager>.Instance;
+            UIManager uiMgr = UnityEngine.Object.FindFirstObjectByType<UIManager>();
             if (uiMgr != null)
             {
+                if (uiMgr.RootVisualElement != null)
+                {
+                    CollectTargetVisualElements(uiMgr.RootVisualElement, seenVE);
+                }
+
                 foreach (MonoBehaviour mb in uiMgr.GetComponentsInChildren<MonoBehaviour>(true))
                 {
                     if (mb == null) continue;
@@ -2039,7 +2044,7 @@ namespace PuckUltimateFrisbeeMod
 
             Puck disc = UltimateNetworkSync.GetPreferredDiscForClient(localClientId);
             if (disc == null || !disc.IsSpawned || !disc.gameObject.activeInHierarchy) return;
-            if (disc.IsReplay != null && disc.IsReplay.Value) return;
+            if (disc.IsReplay) return;
 
             EnsureAssets();
 
@@ -2092,9 +2097,9 @@ namespace PuckUltimateFrisbeeMod
                 return new Color(1.00f, 0.84f, 0.24f, 0.96f);
             }
 
-            if (isHeld && MonoBehaviourSingleton<PlayerManager>.Instance != null)
+            if (isHeld)
             {
-                Player holder = MonoBehaviourSingleton<PlayerManager>.Instance.GetPlayerByClientId(holderId);
+                Player holder = PlayerRegistry.GetPlayerByClientId(holderId);
                 if (holder != null)
                 {
                     PlayerTeam team = UltimateRulesManager.GetTeam(holder);

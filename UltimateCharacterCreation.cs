@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using HarmonyLib;
 using Unity.Collections;
 using Unity.Netcode;
@@ -333,7 +334,7 @@ namespace PuckUltimateFrisbeeMod
         public static void RefreshPlayerVisualsByClientId(ulong clientId)
         {
             if (UltimateFrisbeePlugin.IsHeadlessServer) return;
-            Player player = MonoBehaviourSingleton<PlayerManager>.Instance?.GetPlayerByClientId(clientId);
+            Player player = PlayerRegistry.GetPlayerByClientId(clientId);
             if (player == null || player.PlayerBody == null) return;
 
             var syncComp = player.PlayerBody.GetComponentInChildren<UltimateSkinAndTeamSync>(true);
@@ -381,6 +382,19 @@ namespace PuckUltimateFrisbeeMod
     {
         [HarmonyPrefix]
         public static bool Prefix() => !UltimateCustomizationUI.PanelOpen;
+    }
+
+    [HarmonyPatch(typeof(UIManager), "RefreshUIState")]
+    internal static class KeepMouseRequiredWhileCustomizationOpen_Patch
+    {
+        [HarmonyPostfix]
+        public static void Postfix()
+        {
+            if (UltimateCustomizationUI.PanelOpen)
+            {
+                UltimateCustomizationUI.ApplyCustomizationUIState(true);
+            }
+        }
     }
 
     public sealed class UltimateCustomizationUI : MonoBehaviour
@@ -597,12 +611,34 @@ namespace PuckUltimateFrisbeeMod
             }
         }
 
+        private static UIChat _cachedUIChat;
+        private static UIScoreboard _cachedUIScoreboard;
+        private static readonly MethodInfo _uiViewHideViewMethod = AccessTools.Method(typeof(UIView), "HideView");
+        private static readonly PropertyInfo _uiStateIsMouseRequiredProp = AccessTools.Property(typeof(UIState), "IsMouseRequired");
+        private static readonly PropertyInfo _uiStateIsGameInputBlockedProp = AccessTools.Property(typeof(UIState), "IsGameInputBlocked");
+
+        internal static void ApplyCustomizationUIState(bool mouseRequired)
+        {
+            try
+            {
+                object boxed = GlobalStateManager.UIState;
+                _uiStateIsMouseRequiredProp?.SetValue(boxed, mouseRequired);
+                if (mouseRequired)
+                {
+                    _uiStateIsGameInputBlockedProp?.SetValue(boxed, true);
+                }
+                GlobalStateManager.UIState = (UIState)boxed;
+            }
+            catch { }
+        }
+
         private static bool IsChatOpen()
         {
             try
             {
-                var chat = MonoBehaviourSingleton<UIManager>.Instance?.Chat;
-                return chat != null && chat.IsFocused;
+                if (_cachedUIChat == null)
+                    _cachedUIChat = UnityEngine.Object.FindFirstObjectByType<UIChat>();
+                return _cachedUIChat != null && _cachedUIChat.IsFocused;
             }
             catch { return false; }
         }
@@ -683,7 +719,7 @@ namespace PuckUltimateFrisbeeMod
             var nm = NetworkManager.Singleton;
             if (nm != null && nm.IsClient)
             {
-                Player localP = MonoBehaviourSingleton<PlayerManager>.Instance?.GetPlayerByClientId(nm.LocalClientId);
+                Player localP = PlayerRegistry.GetPlayerByClientId(nm.LocalClientId);
                 if (localP != null)
                 {
                     PlayerTeam t = UltimateRulesManager.GetTeam(localP);
@@ -733,7 +769,7 @@ namespace PuckUltimateFrisbeeMod
             var nm = NetworkManager.Singleton;
             if (nm != null && nm.IsClient)
             {
-                Player localP = MonoBehaviourSingleton<PlayerManager>.Instance?.GetPlayerByClientId(nm.LocalClientId);
+                Player localP = PlayerRegistry.GetPlayerByClientId(nm.LocalClientId);
                 fallbackHead = localP?.PlayerBody?.PlayerMesh?.PlayerHead;
             }
 
@@ -773,8 +809,10 @@ namespace PuckUltimateFrisbeeMod
 
             try
             {
-                var sb = MonoBehaviourSingleton<UIManager>.Instance?.Scoreboard;
-                if (sb != null && sb.IsVisible) sb.Hide();
+                if (_cachedUIScoreboard == null)
+                    _cachedUIScoreboard = UnityEngine.Object.FindFirstObjectByType<UIScoreboard>();
+                if (_cachedUIScoreboard != null && _cachedUIScoreboard.IsVisible)
+                    _uiViewHideViewMethod?.Invoke(_cachedUIScoreboard, null);
             }
             catch { }
 
@@ -783,7 +821,7 @@ namespace PuckUltimateFrisbeeMod
                 _prevIsMouseRequired = GlobalStateManager.UIState.IsMouseRequired;
                 _savedMouseRequired = true;
                 if (!_prevIsMouseRequired)
-                    GlobalStateManager.SetUIState(new Dictionary<string, object> { { "isMouseRequired", true } });
+                    ApplyCustomizationUIState(true);
             }
             catch { }
 
@@ -802,8 +840,7 @@ namespace PuckUltimateFrisbeeMod
 
             if (_savedMouseRequired)
             {
-                try { GlobalStateManager.SetUIState(new Dictionary<string, object> { { "isMouseRequired", _prevIsMouseRequired } }); }
-                catch { }
+                ApplyCustomizationUIState(_prevIsMouseRequired);
                 _savedMouseRequired = false;
             }
             if (_savedCursorState)

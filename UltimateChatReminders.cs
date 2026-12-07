@@ -55,16 +55,26 @@ namespace PuckUltimateFrisbeeMod
             "<link=\"" + Regex.Escape(LinkPrefix) + "([^\"]+)\"",
             RegexOptions.Compiled);
 
-        private static readonly FieldInfo UiChatMessagesField =
-            AccessTools.Field(typeof(UIChat), "uiChatMessages");
+        private static readonly MethodInfo UiChatStopInputMethod =
+            AccessTools.Method(typeof(UIChat), "StopInput");
 
         private static GameObject _runnerObject;
         private static UIChat _chat;
+        private static ChatManager _chatManager;
         private static long _lastSlot = long.MinValue;
         private static bool _wasInSession = false;
         private static float _nextPollTime = 0f;
         private static float _pendingJoinPostAt = -1f;
         private static float _lastPostedTime = -99999f;
+
+        private static ChatManager GetChatManager()
+        {
+            if (_chatManager == null)
+            {
+                _chatManager = UnityEngine.Object.FindFirstObjectByType<ChatManager>();
+            }
+            return _chatManager;
+        }
 
         public static void Initialize()
         {
@@ -88,6 +98,7 @@ namespace PuckUltimateFrisbeeMod
             }
 
             _chat = null;
+            _chatManager = null;
             _lastSlot = long.MinValue;
             _wasInSession = false;
             _nextPollTime = 0f;
@@ -116,7 +127,7 @@ namespace PuckUltimateFrisbeeMod
                 return;
             }
 
-            if (ChatManager.Instance == null) return;
+            if (GetChatManager() == null) return;
 
             long unixSeconds = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             long slot = unixSeconds / (long)IntervalSeconds;
@@ -169,10 +180,10 @@ namespace PuckUltimateFrisbeeMod
         {
             try
             {
-                var chat = ChatManager.Instance;
+                var chat = GetChatManager();
                 if (chat == null)
                 {
-                    UltimateFrisbeePlugin.ModLogger.Warning("UltimateChatReminders: ChatManager.Instance is null.");
+                    UltimateFrisbeePlugin.ModLogger.Warning("UltimateChatReminders: ChatManager is null.");
                     return;
                 }
 
@@ -191,7 +202,7 @@ namespace PuckUltimateFrisbeeMod
                     Username = null,
                     Team = null,
                     Content = new FixedString512Bytes(formatted),
-                    Timestamp = Utils.GetTimestamp(),
+                    Timestamp = TimeUtils.GetTimestamp(),
                     IsQuickChat = false,
                     IsTeamChat = false,
                     IsSystem = true
@@ -222,9 +233,9 @@ namespace PuckUltimateFrisbeeMod
                 $"</link></size>";
         }
 
-        internal static void OnChatRowAdded(UIChat uiChat, ChatMessage chatMessage)
+        internal static void OnChatRowAdded(UIChat uiChat, ChatMessage chatMessage, UIChatMessage row)
         {
-            if (UltimateFrisbeePlugin.IsHeadlessServer || uiChat == null || UiChatMessagesField == null)
+            if (UltimateFrisbeePlugin.IsHeadlessServer || uiChat == null || row == null)
                 return;
 
             try
@@ -232,11 +243,7 @@ namespace PuckUltimateFrisbeeMod
                 string content = chatMessage.Content.ToString();
                 if (!OurLinkRegex.IsMatch(content)) return;
 
-                var rows = UiChatMessagesField.GetValue(uiChat) as List<UIChatMessage>;
-                if (rows == null || rows.Count == 0) return;
-
-                var row = rows[rows.Count - 1];
-                var label = row?.VisualElement?.Q<Label>();
+                var label = row.VisualElement?.Q<Label>();
                 if (label == null) return;
 
                 _chat = uiChat;
@@ -263,7 +270,12 @@ namespace PuckUltimateFrisbeeMod
                     !url.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
                     return;
 
-                try { _chat?.StopInput(); } catch { }
+                try
+                {
+                    if (_chat != null && UiChatStopInputMethod != null)
+                        UiChatStopInputMethod.Invoke(_chat, null);
+                }
+                catch { }
                 Application.OpenURL(url);
             }
             catch (Exception ex)
@@ -285,29 +297,13 @@ namespace PuckUltimateFrisbeeMod
 
             _target = AccessTools.Method(
                 typeof(UIChat),
-                "AddChatMessage",
-                new[] { typeof(ChatMessage), typeof(Units), typeof(bool) });
+                "CreateChatMessageRow",
+                new[] { typeof(ChatMessage) });
 
             if (_target != null) return true;
 
-            var matches = new List<MethodInfo>();
-            for (var t = typeof(UIChat); t != null && t != typeof(object); t = t.BaseType)
-            {
-                foreach (var m in t.GetMethods(BindingFlags.Instance | BindingFlags.Public |
-                                               BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
-                {
-                    if (m.Name == "AddChatMessage") matches.Add(m);
-                }
-            }
-
-            if (matches.Count == 1)
-            {
-                _target = matches[0];
-                return true;
-            }
-
             UltimateFrisbeePlugin.ModLogger.Warning(
-                $"UltimateChatReminders: Could not uniquely resolve UIChat.AddChatMessage (found {matches.Count}); chat links disabled.");
+                "UltimateChatReminders: Could not resolve UIChat.CreateChatMessageRow(ChatMessage); chat links disabled.");
             return false;
         }
 
@@ -316,10 +312,10 @@ namespace PuckUltimateFrisbeeMod
 
         [HarmonyPostfix]
         [HarmonyPriority(Priority.Low)]
-        public static void Postfix(UIChat __instance, ChatMessage chatMessage)
+        public static void Postfix(UIChat __instance, ChatMessage chatMessage, UIChatMessage __result)
         {
             if (!chatMessage.IsSystem) return;
-            UltimateChatReminders.OnChatRowAdded(__instance, chatMessage);
+            UltimateChatReminders.OnChatRowAdded(__instance, chatMessage, __result);
         }
     }
 }

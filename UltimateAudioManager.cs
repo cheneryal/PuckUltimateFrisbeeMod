@@ -1157,7 +1157,7 @@ namespace PuckUltimateFrisbeeMod
             }
         }
 
-        [HarmonyPatch(typeof(StickPositioner), "OnGrounded", new Type[] { typeof(GameObject) })]
+        [HarmonyPatch(typeof(StickPositioner), "Land", new Type[] { typeof(GameObject) })]
         [HarmonyPrefix]
         public static bool OnGroundedPrefix(StickPositioner __instance)
         {
@@ -1180,11 +1180,15 @@ namespace PuckUltimateFrisbeeMod
             if (ShouldMuteAudio(__instance)) volume = 0f;
         }
 
-        [HarmonyPatch(typeof(SynchronizedAudio), "OnVolumeChanged")]
+        [HarmonyPatch(typeof(SynchronizedAudio), "OnVolumeLevelValueChanged")]
         [HarmonyPrefix]
-        public static void ForceZeroStickVolumeClient(SynchronizedAudio __instance, ref byte newVolume)
+        public static void ForceZeroStickVolumeClient(SynchronizedAudio __instance, ref AudioLevel newLevel)
         {
-            if (ShouldMuteAudio(__instance)) newVolume = 0;
+            if (ShouldMuteAudio(__instance))
+            {
+                newLevel.Value = 0f;
+                newLevel.From = 0f;
+            }
         }
     }
     // =========================================================================
@@ -1254,9 +1258,8 @@ namespace PuckUltimateFrisbeeMod
         private void FixedUpdate()
         {
             if (!NetworkRoles.IsServer) return;
-            if (MonoBehaviourSingleton<PlayerManager>.Instance == null) return;
 
-            var players = MonoBehaviourSingleton<PlayerManager>.Instance.GetPlayers(true);
+            var players = PlayerRegistry.GetPlayers(true);
             if (players == null || players.Count < 2)
             {
                 return;
@@ -1507,7 +1510,7 @@ namespace PuckUltimateFrisbeeMod
                 cached.Searched = true;
             }
 
-            bool isCrouching = body.IsSliding != null && body.IsSliding.Value;
+            bool isCrouching = body.IsSliding;
 
             if (cached.Hips != null)
                 hipsPos = cached.Hips.position;

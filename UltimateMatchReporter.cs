@@ -50,8 +50,12 @@ namespace PuckUltimateFrisbeeMod
         private const float EMPTY_AFTER_JOIN_TIMEOUT = 180f;   // 3 min empty after players joined
         private const float NO_SHOW_TIMEOUT = 480f;            // 8 min if nobody ever joined
 
+        private static EventListener _events;
+
         public static void Initialize()
         {
+            Dispose();
+
             IsMatchServer = false;
             _hasReported = false;
             _anyPlayerEverJoined = false;
@@ -81,6 +85,8 @@ namespace PuckUltimateFrisbeeMod
                 if (!string.IsNullOrEmpty(_matchId) && !string.IsNullOrEmpty(_callbackUrl))
                 {
                     IsMatchServer = true;
+                    _events = new EventListener();
+                    _events.Subscribe<VoteEnded>(OnVoteEnded);
                     UltimateFrisbeePlugin.ModLogger.Info($"UltimateMatchReporter: Armed for Match #{_matchId} -> {_callbackUrl}");
                 }
             }
@@ -92,20 +98,36 @@ namespace PuckUltimateFrisbeeMod
 
         public static void Dispose()
         {
+            if (_events != null)
+            {
+                _events.Dispose();
+                _events = null;
+            }
             IsMatchServer = false;
             _hasReported = false;
             _playerStatCache.Clear();
         }
 
-        public static void RecordForfeitVote(Vote vote)
+        private static void OnVoteEnded(VoteEnded message)
         {
-            if (!IsMatchServer || !NetworkRoles.IsServer || vote == null)
+            RecordForfeitVote(message.Vote);
+        }
+
+        public static void RecordForfeitVote(VoteState vote)
+        {
+            if (!IsMatchServer || !NetworkRoles.IsServer)
                 return;
 
-            if (!vote.Passed || !string.Equals(vote.Name, "forfeit", StringComparison.OrdinalIgnoreCase))
+            if (vote.Outcome != VoteOutcome.Passed ||
+                !string.Equals(vote.Name.ToString(), "forfeit", StringComparison.OrdinalIgnoreCase))
                 return;
 
-            PlayerTeam detected = ExtractTeamFromVote(vote);
+            bool includesRed = vote.IncludesTeam(PlayerTeam.Red);
+            bool includesBlue = vote.IncludesTeam(PlayerTeam.Blue);
+            PlayerTeam detected = PlayerTeam.None;
+            if (includesRed && !includesBlue) detected = PlayerTeam.Red;
+            else if (includesBlue && !includesRed) detected = PlayerTeam.Blue;
+
             if (detected == PlayerTeam.Red || detected == PlayerTeam.Blue)
             {
                 _forfeitingTeam = detected;
@@ -113,52 +135,6 @@ namespace PuckUltimateFrisbeeMod
                 UltimateFrisbeePlugin.ModLogger.Info(
                     $"UltimateMatchReporter: Detected passed forfeit vote by {detected}.");
             }
-        }
-
-        private static PlayerTeam ExtractTeamFromVote(Vote vote)
-        {
-            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-            Type t = vote.GetType();
-
-            // 1. Check any PlayerTeam or collection of PlayerTeam (e.g. Teams / AllowedTeams)
-            foreach (var prop in t.GetProperties(flags))
-            {
-                if (prop.GetIndexParameters().Length > 0) continue;
-                object val = null;
-                try { val = prop.GetValue(vote); } catch { continue; }
-                PlayerTeam found = UnwrapTeamValue(val);
-                if (found != PlayerTeam.None) return found;
-            }
-            foreach (var field in t.GetFields(flags))
-            {
-                object val = null;
-                try { val = field.GetValue(vote); } catch { continue; }
-                PlayerTeam found = UnwrapTeamValue(val);
-                if (found != PlayerTeam.None) return found;
-            }
-            return PlayerTeam.None;
-        }
-
-        private static PlayerTeam UnwrapTeamValue(object val)
-        {
-            if (val is PlayerTeam pt && (pt == PlayerTeam.Red || pt == PlayerTeam.Blue))
-                return pt;
-
-            if (val is IEnumerable seq && !(val is string))
-            {
-                PlayerTeam found = PlayerTeam.None;
-                int count = 0;
-                foreach (var item in seq)
-                {
-                    if (item is PlayerTeam teamItem && (teamItem == PlayerTeam.Red || teamItem == PlayerTeam.Blue))
-                    {
-                        found = teamItem;
-                        count++;
-                    }
-                }
-                if (count == 1) return found;
-            }
-            return PlayerTeam.None;
         }
 
         private static string ExtractSteamId(Player p)
@@ -222,19 +198,16 @@ namespace PuckUltimateFrisbeeMod
 
         private static void SnapshotConnectedPlayerStats()
         {
-            if (MonoBehaviourSingleton<PlayerManager>.Instance == null)
-                return;
-
-            foreach (Player p in MonoBehaviourSingleton<PlayerManager>.Instance.GetPlayers(false))
+            foreach (Player p in PlayerRegistry.GetPlayers(false))
             {
                 if (p == null) continue;
                 PlayerTeam team = UltimateRulesManager.GetTeam(p);
                 if (team != PlayerTeam.Red && team != PlayerTeam.Blue) continue;
 
                 string steamId = ExtractSteamId(p);
-                string name = p.Username != null ? p.Username.Value.ToString() : "Player";
-                int goals = p.Goals != null ? p.Goals.Value : 0;
-                int assists = p.Assists != null ? p.Assists.Value : 0;
+                string name = !string.IsNullOrEmpty(p.Username) ? p.Username : "Player";
+                int goals = p.Goals;
+                int assists = p.Assists;
                 string teamStr = team == PlayerTeam.Red ? "red" : "blue";
 
                 string key = !string.IsNullOrEmpty(steamId) ? steamId : $"name:{name}";
@@ -314,13 +287,7 @@ namespace PuckUltimateFrisbeeMod
                 return;
             _nextWatchdogCheckTime = now + 10f;
 
-            int playerCount = 0;
-            if (MonoBehaviourSingleton<PlayerManager>.Instance != null)
-            {
-                playerCount = MonoBehaviourSingleton<PlayerManager>.Instance
-                    .GetPlayers(false)
-                    .Count(p => p != null);
-            }
+            int playerCount = PlayerRegistry.GetPlayers(false).Count(p => p != null);
 
             if (playerCount > 0)
             {
@@ -466,11 +433,11 @@ namespace PuckUltimateFrisbeeMod
             if (!UltimateMatchReporter.IsMatchServer || !NetworkRoles.IsServer)
                 return;
 
-            if (phase == GamePhase.GameOver && __instance.GameState.Value.Phase != GamePhase.GameOver)
+            if (phase == GamePhase.GameOver && __instance.Phase != GamePhase.GameOver)
             {
-                int finalRed = redScore ?? __instance.GameState.Value.RedScore;
-                int finalBlue = blueScore ?? __instance.GameState.Value.BlueScore;
-                int finalPeriod = period ?? __instance.GameState.Value.Period;
+                int finalRed = redScore ?? __instance.RedScore;
+                int finalBlue = blueScore ?? __instance.BlueScore;
+                int finalPeriod = period ?? __instance.Period;
                 UltimateMatchReporter.OnGameOver(finalRed, finalBlue, finalPeriod);
             }
         }
@@ -486,19 +453,6 @@ namespace PuckUltimateFrisbeeMod
             if (UltimateMatchReporter.IsMatchServer)
             {
                 UltimateMatchReporter.TickEmptyServerWatchdog();
-            }
-        }
-    }
-
-    [HarmonyPatch(typeof(BaseGameMode<BaseGameModeConfig>), "OnVoteRemoved")]
-    public static class BaseGameMode_TrackForfeit_Patch
-    {
-        [HarmonyPrefix]
-        public static void Prefix(Vote vote)
-        {
-            if (UltimateMatchReporter.IsMatchServer)
-            {
-                UltimateMatchReporter.RecordForfeitVote(vote);
             }
         }
     }

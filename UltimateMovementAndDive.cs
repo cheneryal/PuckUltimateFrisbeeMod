@@ -152,8 +152,7 @@ namespace PuckUltimateFrisbeeMod
         {
             if (body == null) return false;
 
-            if (NetworkBehaviourSingleton<GameManager>.Instance != null &&
-                NetworkBehaviourSingleton<GameManager>.Instance.Phase.ToString()
+            if (GlobalStateManager.GameState.Phase.ToString()
                     .IndexOf("Replay", StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 return true;
@@ -162,16 +161,7 @@ namespace PuckUltimateFrisbeeMod
             Player p = body.Player;
             if (p != null)
             {
-                try
-                {
-                    object val = _playerIsReplayProp != null
-                        ? _playerIsReplayProp.GetValue(p)
-                        : (_playerIsReplayField != null ? _playerIsReplayField.GetValue(p) : null);
-
-                    if (val is bool b) return b;
-                    if (val is NetworkVariable<bool> nv) return nv.Value;
-                }
-                catch { }
+                return p.IsReplay;
             }
 
             return false;
@@ -334,6 +324,12 @@ namespace PuckUltimateFrisbeeMod
 
             if (localPlayer == null) return;
 
+            if (InputManager.TrackAction != null && InputManager.TrackAction.enabled)
+            {
+                InputManager.TrackAction.Disable();
+                _disabledActions.Add(InputManager.TrackAction);
+            }
+
             if (localPlayer.PlayerInput != null)
             {
                 ZeroOutMembers(localPlayer.PlayerInput, _inputBoolWrapperMembers);
@@ -354,7 +350,7 @@ namespace PuckUltimateFrisbeeMod
             EnsureScanned();
             ZeroOutMembers(cam, _cameraBoolMembers);
 
-            Player p = cam.GetComponentInParent<Player>();
+            Player p = cam.Player ?? cam.GetComponentInParent<Player>();
             if (p != null && p.PlayerInput != null)
             {
                 ZeroOutMembers(p.PlayerInput, _inputBoolWrapperMembers);
@@ -463,7 +459,7 @@ namespace PuckUltimateFrisbeeMod
         public static bool Prepare()
         {
             _targets.Clear();
-            Type[] candidateTypes = { typeof(PlayerCamera), typeof(PlayerController), typeof(PlayerInput) };
+            Type[] candidateTypes = { typeof(PlayerCamera), typeof(Player), typeof(PlayerInput) };
 
             foreach (Type t in candidateTypes)
             {
@@ -629,17 +625,17 @@ namespace PuckUltimateFrisbeeMod
             if (_membersScanned) return;
             _membersScanned = true;
 
-            _inputManagerType = AccessTools.TypeByName("InputManager");
+            _inputManagerType = AccessTools.TypeByName("InputManager") ?? typeof(InputManager);
 
             ScanType(typeof(PlayerInput));
-            ScanType(typeof(PlayerController));
+            ScanType(typeof(Player));
             if (_inputManagerType != null) ScanType(_inputManagerType);
         }
 
         private static void ScanType(Type type)
         {
             if (type == null) return;
-            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
 
             foreach (FieldInfo f in type.GetFields(flags))
             {
@@ -885,11 +881,15 @@ namespace PuckUltimateFrisbeeMod
             _jumpActions.Clear();
             _crouchActions.Clear();
 
+            // Direct B1572 static InputManager actions
+            TryRegisterAction(InputManager.JumpAction, "JumpAction");
+            TryRegisterAction(InputManager.SlideAction, "SlideAction");
+
             CollectActionsFromInstance(GetInputManagerInstance());
             if (localPlayer != null)
             {
                 CollectActionsFromInstance(localPlayer.PlayerInput);
-                CollectActionsFromInstance(localPlayer.GetComponent(typeof(PlayerController)));
+                CollectActionsFromInstance(localPlayer);
             }
 
             if (!HasEnabledAction(_jumpActions) || !HasEnabledAction(_crouchActions))
@@ -1080,7 +1080,7 @@ namespace PuckUltimateFrisbeeMod
         public static bool Prepare()
         {
             _targets.Clear();
-            Type[] candidateTypes = { typeof(PlayerInput), typeof(PlayerController), typeof(PlayerBody) };
+            Type[] candidateTypes = { typeof(PlayerInput), typeof(Player), typeof(PlayerBody) };
 
             foreach (Type t in candidateTypes)
             {
@@ -1140,6 +1140,42 @@ namespace PuckUltimateFrisbeeMod
             {
                 UltimateDiveClientInput.OnNativeJumpDetected(player);
             }
+        }
+    }
+
+    internal static class PlayerBodyNetVars
+    {
+        private static readonly FieldInfo StaminaField = AccessTools.Field(typeof(PlayerBody), "stamina");
+        private static readonly FieldInfo IsSprintingField = AccessTools.Field(typeof(PlayerBody), "isSprinting");
+        private static readonly FieldInfo IsSlidingField = AccessTools.Field(typeof(PlayerBody), "isSliding");
+        private static readonly FieldInfo HasFallenField = AccessTools.Field(typeof(PlayerBody), "hasFallen");
+
+        public static void SetStamina(PlayerBody body, float value)
+        {
+            if (body == null) return;
+            if (StaminaField?.GetValue(body) is CompressedNetworkVariable<float, byte> nv)
+                nv.Value = value;
+        }
+
+        public static void SetIsSprinting(PlayerBody body, bool value)
+        {
+            if (body == null) return;
+            if (IsSprintingField?.GetValue(body) is NetworkVariable<bool> nv)
+                nv.Value = value;
+        }
+
+        public static void SetIsSliding(PlayerBody body, bool value)
+        {
+            if (body == null) return;
+            if (IsSlidingField?.GetValue(body) is NetworkVariable<bool> nv)
+                nv.Value = value;
+        }
+
+        public static void SetHasFallen(PlayerBody body, bool value)
+        {
+            if (body == null) return;
+            if (HasFallenField?.GetValue(body) is NetworkVariable<bool> nv)
+                nv.Value = value;
         }
     }
 
@@ -1326,7 +1362,7 @@ namespace PuckUltimateFrisbeeMod
 
             if (NetworkRoles.IsServer)
             {
-                Player localPlayer = MonoBehaviourSingleton<PlayerManager>.Instance?.GetPlayerByClientId(nm.LocalClientId);
+                Player localPlayer = PlayerRegistry.GetPlayerByClientId(nm.LocalClientId);
                 if (localPlayer != null && localPlayer.PlayerInput != null)
                     TryStartDiveNow(localPlayer.PlayerInput);
                 return;
@@ -1347,7 +1383,7 @@ namespace PuckUltimateFrisbeeMod
 
             if (NetworkRoles.IsServer)
             {
-                Player localPlayer = MonoBehaviourSingleton<PlayerManager>.Instance?.GetPlayerByClientId(nm.LocalClientId);
+                Player localPlayer = PlayerRegistry.GetPlayerByClientId(nm.LocalClientId);
                 if (localPlayer != null) ServerCancelPlayerThrow(localPlayer);
                 return;
             }
@@ -1387,7 +1423,7 @@ namespace PuckUltimateFrisbeeMod
 
             if (NetworkRoles.IsServer)
             {
-                Player localPlayer = MonoBehaviourSingleton<PlayerManager>.Instance?.GetPlayerByClientId(nm.LocalClientId);
+                Player localPlayer = PlayerRegistry.GetPlayerByClientId(nm.LocalClientId);
                 if (localPlayer != null) ServerTrySkyJump(localPlayer);
                 return;
             }
@@ -1441,25 +1477,21 @@ namespace PuckUltimateFrisbeeMod
                  (Time.time - lastGroundT) <= 0.12f &&
                  rb.linearVelocity.y >= -0.5f);
 
-            if (IsFaceOff() || !recentlyGrounded || (body.HasFallen != null && body.HasFallen.Value)) return;
+            if (IsFaceOff() || !recentlyGrounded || body.HasFallen) return;
             if (UltimateNetworkSync.IsPlayerHoldingAnyDisc(player.OwnerClientId)) return;
 
             if (LastSkyJumpTime.TryGetValue(id, out float lastJump) && (Time.time - lastJump) < 0.65f) return;
 
-            bool isCrouched = (body.IsSliding != null && body.IsSliding.Value) ||
+            bool isCrouched = body.IsSliding ||
                               UltimateKeybindReader.IsCrouchHeldServer(player);
             bool recentlyCrouched = LastCrouchTime.TryGetValue(id, out float crouchT) && (Time.time - crouchT) <= 0.35f;
             if (!isCrouched && !recentlyCrouched) return;
 
-            if (body.Stamina != null && body.Stamina.Value < SkyJumpStaminaCost) return;
+            if (body.Stamina < SkyJumpStaminaCost) return;
 
             LastSkyJumpTime[id] = Time.time;
-            if (body.Stamina != null)
-            {
-                body.Stamina.Value = Mathf.Max(0f, body.Stamina.Value - SkyJumpStaminaCost);
-            }
-
-            if (body.IsSliding != null) body.IsSliding.Value = false;
+            PlayerBodyNetVars.SetStamina(body, Mathf.Max(0f, body.Stamina - SkyJumpStaminaCost));
+            PlayerBodyNetVars.SetIsSliding(body, false);
 
             Vector3 vel = rb.linearVelocity;
             vel.y = SkyJumpVerticalVelocity;
@@ -1471,7 +1503,6 @@ namespace PuckUltimateFrisbeeMod
         private static void OnDiveMessageReceived(ulong senderClientId, FastBufferReader reader)
         {
             if (!NetworkRoles.IsServer) return;
-            if (MonoBehaviourSingleton<PlayerManager>.Instance == null) return;
 
             byte actionType = 1;
             try { reader.ReadValueSafe(out actionType); } catch { }
@@ -1498,7 +1529,7 @@ namespace PuckUltimateFrisbeeMod
                 return;
             }
 
-            Player player = MonoBehaviourSingleton<PlayerManager>.Instance.GetPlayerByClientId(senderClientId);
+            Player player = PlayerRegistry.GetPlayerByClientId(senderClientId);
             if (player == null) return;
 
             if (actionType == 2)
@@ -1516,8 +1547,7 @@ namespace PuckUltimateFrisbeeMod
         }
 
         private static bool IsFaceOff() =>
-            NetworkBehaviourSingleton<GameManager>.Instance != null &&
-            NetworkBehaviourSingleton<GameManager>.Instance.Phase == GamePhase.FaceOff;
+            GlobalStateManager.GameState.Phase == GamePhase.FaceOff;
 
         public static void TryStartDiveNow(PlayerInput input)
         {
@@ -1526,19 +1556,19 @@ namespace PuckUltimateFrisbeeMod
             var body = player.PlayerBody;
             if (body == null || body.Rigidbody == null) return;
 
-            if (!body.IsGrounded || body.HasFallen.Value || IsFaceOff()) return;
+            if (!body.IsGrounded || body.HasFallen || IsFaceOff()) return;
             if (UltimateNetworkSync.IsPlayerHoldingAnyDisc(player.OwnerClientId)) return;
 
             var id = player.NetworkObjectId;
             if (DiveToggled.Contains(id)) return;
 
-            if (body.Stamina != null && body.Stamina.Value < MinStaminaForDive) return;
+            if (body.Stamina < MinStaminaForDive) return;
 
             DiveToggled.Add(id);
             DiveStartedAt[id] = Time.time;
-            if (!IsFaceOff() && body.Stamina != null)
+            if (!IsFaceOff())
             {
-                body.Stamina.Value = 0f;
+                PlayerBodyNetVars.SetStamina(body, 0f);
             }
 
             var move = input.MoveInput.ServerValue;
@@ -1646,15 +1676,12 @@ namespace PuckUltimateFrisbeeMod
                 rb.angularVelocity = new Vector3(0f, av.y, 0f);
             }
 
-            if (body.Stamina != null && body.Stamina.Value < 0.25f)
+            if (body.Stamina < 0.25f)
             {
-                body.Stamina.Value = 0.25f;
+                PlayerBodyNetVars.SetStamina(body, 0.25f);
             }
 
-            if (body.HasFallen != null)
-            {
-                body.HasFallen.Value = false;
-            }
+            PlayerBodyNetVars.SetHasFallen(body, false);
 
             RestoreHealthyUprightState(body, logDiffs: false);
             PlayerBody_DiveAutoClearAndDrag_Patch.TryInvokeNativeRecover(body);
@@ -1710,6 +1737,7 @@ namespace PuckUltimateFrisbeeMod
         private bool _hasLocalPivotAnchor = false;
         private float _localCatchStartTime = 0f;
         private static UltimateDiveClientInput _localInstance;
+        private static UIChat _cachedUIChat;
         private int _lastSkyJumpSentFrame = -1;
 
         public static void OnNativeJumpDetected(Player player)
@@ -1719,7 +1747,7 @@ namespace PuckUltimateFrisbeeMod
             if (IsTypingOrPaused()) return;
             if (UltimateNetworkSync.IsPlayerHoldingAnyDisc(player.OwnerClientId)) return;
 
-            bool isCrouchedNow = (inst.Body.IsSliding != null && inst.Body.IsSliding.Value) ||
+            bool isCrouchedNow = inst.Body.IsSliding ||
                                  UltimateKeybindReader.IsCrouchHeldClient(player);
             if (isCrouchedNow) inst._lastLocalCrouchTime = Time.unscaledTime;
 
@@ -1739,8 +1767,9 @@ namespace PuckUltimateFrisbeeMod
             
             try
             {
-                var chat = MonoBehaviourSingleton<UIManager>.Instance?.Chat;
-                if (chat != null && chat.IsFocused) return true;
+                if (_cachedUIChat == null)
+                    _cachedUIChat = UnityEngine.Object.FindFirstObjectByType<UIChat>();
+                if (_cachedUIChat != null && _cachedUIChat.IsFocused) return true;
             }
             catch { }
             return false;
@@ -1843,7 +1872,7 @@ namespace PuckUltimateFrisbeeMod
 
             // --- 3. CROUCH + JUMP (USES MOD OVERRIDES OR BASE-GAME BINDS) SKY JUMP ---
             bool isCrouchHeld = UltimateKeybindReader.IsCrouchHeldClient(player) ||
-                                (Body.IsSliding != null && Body.IsSliding.Value);
+                                Body.IsSliding;
             if (isCrouchHeld)
             {
                 _lastLocalCrouchTime = Time.unscaledTime;
@@ -1874,7 +1903,7 @@ namespace PuckUltimateFrisbeeMod
         {
             if (player.Stick == null || player.PlayerInput == null) return;
 
-            bool isLeft = player.Handedness != null && player.Handedness.Value == PlayerHandedness.Left;
+            bool isLeft = player.Handedness == PlayerHandedness.Left;
             Vector2 stickAngle = player.PlayerInput.StickRaycastOriginAngleInput.ClientValue;
             float bladeAngle = player.Stick.BladeAngle;
 
@@ -2078,9 +2107,9 @@ namespace PuckUltimateFrisbeeMod
 
                 if (keepLocked && rb != null)
                 {
-                    if (__instance.HasFallen != null && __instance.HasFallen.Value)
+                    if (__instance.HasFallen)
                     {
-                        __instance.HasFallen.Value = false;
+                        PlayerBodyNetVars.SetHasFallen(__instance, false);
                     }
 
                     rb.constraints |= (RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationZ);
@@ -2129,9 +2158,9 @@ namespace PuckUltimateFrisbeeMod
                     UltimateDiveMod.InstantRecoverLockUntil.Remove(id);
                     UltimateDiveMod.ActiveSmoothStandUps.Remove(id);
 
-                    if (__instance.HasFallen != null && __instance.HasFallen.Value)
+                    if (__instance.HasFallen)
                     {
-                        __instance.HasFallen.Value = false;
+                        PlayerBodyNetVars.SetHasFallen(__instance, false);
                     }
 
                     UltimateDiveMod.RestoreHealthyUprightState(__instance, logDiffs: false);
@@ -2174,10 +2203,9 @@ namespace PuckUltimateFrisbeeMod
             }
 
             bool isDiving = UltimateDiveMod.DiveToggled.Contains(id);
-            bool isSprinting = __instance.IsSprinting != null && __instance.IsSprinting.Value;
-            bool hasFallen = __instance.HasFallen != null && __instance.HasFallen.Value;
-            bool isFaceOff = NetworkBehaviourSingleton<GameManager>.Instance != null &&
-                             NetworkBehaviourSingleton<GameManager>.Instance.Phase == GamePhase.FaceOff;
+            bool isSprinting = __instance.IsSprinting;
+            bool hasFallen = __instance.HasFallen;
+            bool isFaceOff = GlobalStateManager.GameState.Phase == GamePhase.FaceOff;
 
             // -----------------------------------------------------------------
             // 0B. ACTIVE PIVOT STEPPING / LUNGE AROUND PLANTED PIVOT FOOT
@@ -2186,7 +2214,7 @@ namespace PuckUltimateFrisbeeMod
                 UltimateRulesManager.TryGetPivotAnchor(player.OwnerClientId, out Vector3 pivotAnchor))
             {
                 SetPlayerSkateTraction(id, __instance, 0f);
-                if (__instance.IsSprinting != null) __instance.IsSprinting.Value = false;
+                PlayerBodyNetVars.SetIsSprinting(__instance, false);
 
                 Vector2 move = player.PlayerInput != null ? player.PlayerInput.MoveInput.ServerValue : Vector2.zero;
                 sbyte qeStrafe = UltimateDiveMod.ClientStrafeState.TryGetValue(player.OwnerClientId, out sbyte sdPivot) ? sdPivot : (sbyte)0;
@@ -2255,7 +2283,7 @@ namespace PuckUltimateFrisbeeMod
                 UltimateDiveMod.LastGroundedTime[id] = Time.time;
             }
 
-            if ((__instance.IsSliding != null && __instance.IsSliding.Value) ||
+            if (__instance.IsSliding ||
                 UltimateKeybindReader.IsCrouchHeldServer(player))
             {
                 UltimateDiveMod.LastCrouchTime[id] = Time.time;
@@ -2293,7 +2321,7 @@ namespace PuckUltimateFrisbeeMod
                 float forwardSpeed = Vector3.Dot(vel, forwardDir);
                 float currentRightSpeed = Vector3.Dot(vel, rightDir);
 
-                bool hasSprintStamina = __instance.Stamina == null || __instance.Stamina.Value > 0.01f;
+                bool hasSprintStamina = __instance.Stamina > 0.01f;
                 float maxAllowedHorizSpeed = (isSprinting && hasSprintStamina)
                     ? UltimateDiveMod.StrafeSprintSpeed
                     : UltimateDiveMod.StrafeRunSpeed;
@@ -2324,9 +2352,8 @@ namespace PuckUltimateFrisbeeMod
             // -----------------------------------------------------------------
             // 1C. SLOW DOWN SPRINT STAMINA DEPLETION WHEN RUNNING
             // -----------------------------------------------------------------
-            if (__instance.Stamina != null)
             {
-                float currentStamina = __instance.Stamina.Value;
+                float currentStamina = __instance.Stamina;
 
                 if (PrevStamina.TryGetValue(id, out float prevStamina))
                 {
@@ -2335,7 +2362,7 @@ namespace PuckUltimateFrisbeeMod
                     {
                         float mult = Mathf.Clamp(UltimateRulesManager.SprintStaminaDrainMultiplier, 0.05f, 1.0f);
                         float adjustedStamina = Mathf.Clamp01(prevStamina - (drain * mult));
-                        __instance.Stamina.Value = adjustedStamina;
+                        PlayerBodyNetVars.SetStamina(__instance, adjustedStamina);
                         currentStamina = adjustedStamina;
                     }
                 }
@@ -2374,7 +2401,7 @@ namespace PuckUltimateFrisbeeMod
             {
                 TryInvokeNativeRecover(__instance);
 
-                if (__instance.HasFallen != null) __instance.HasFallen.Value = false;
+                PlayerBodyNetVars.SetHasFallen(__instance, false);
                 if (rb != null) rb.angularVelocity = Vector3.zero;
 
                 PostDiveStabilizeUntil[id] = Time.time + 0.22f; // was 0.40f
@@ -2435,23 +2462,20 @@ namespace PuckUltimateFrisbeeMod
             Level_GrassStadiumSetup_Patch.ExtendAllCamerasDrawDistance();
         }
     }
-    [HarmonyPatch(typeof(PlayerBody), "OnFall")]
+    [HarmonyPatch(typeof(PlayerBody), "Fall")]
     public static class PlayerBody_BlockFallAfterDiveCatch_Patch
     {
         [HarmonyPrefix]
         public static bool Prefix(PlayerBody __instance)
         {
+            if (__instance == null || __instance.Player == null) return true;
             ulong id = __instance.Player.NetworkObjectId;
             if (UltimateDiveMod.InstantRecoverLockUntil.ContainsKey(id) ||
                 UltimateDiveMod.PendingDiveCatchRecover.ContainsKey(id))
             {
                 return false;
             }
-            if (!NetworkRoles.IsServer || __instance == null || __instance.Player == null) return true;
-            if (UltimateDiveMod.InstantRecoverLockUntil.ContainsKey(__instance.Player.NetworkObjectId))
-            {
-                return false;
-            }
+            if (!NetworkRoles.IsServer) return true;
             return true;
         }
     }

@@ -26,6 +26,26 @@ namespace PuckUltimateFrisbeeMod
         public static bool IsHeadlessServer =>
             UnityEngine.SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null;
 
+        private static string ResolvePluginDirectory(string assemblyDirectory)
+        {
+            if (string.IsNullOrEmpty(assemblyDirectory)) return assemblyDirectory;
+            if (File.Exists(Path.Combine(assemblyDirectory, "ultimate_assets.bundle")))
+                return assemblyDirectory;
+
+            string folderName = Path.GetFileName(assemblyDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            if (!string.IsNullOrEmpty(folderName) &&
+                folderName.Length > 1 &&
+                (folderName[0] == 'B' || folderName[0] == 'b') &&
+                int.TryParse(folderName.Substring(1), out _))
+            {
+                string parentDir = Directory.GetParent(assemblyDirectory)?.FullName;
+                if (!string.IsNullOrEmpty(parentDir) && Directory.Exists(parentDir))
+                    return parentDir;
+            }
+
+            return assemblyDirectory;
+        }
+
         public bool OnEnable()
         {
             if (_isAlreadyEnabled)
@@ -36,7 +56,8 @@ namespace PuckUltimateFrisbeeMod
 
             try
             {
-                PluginDirectory = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
+                string assemblyDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
+                PluginDirectory = ResolvePluginDirectory(assemblyDir);
                 UltimateAssetLoader.LoadAssets(PluginDirectory);
                 UltimateAudioManager.Initialize(PluginDirectory);
 

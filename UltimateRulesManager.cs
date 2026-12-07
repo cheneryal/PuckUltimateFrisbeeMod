@@ -178,7 +178,7 @@ namespace PuckUltimateFrisbeeMod
 
             Player ownerPlayer = stick.Player;
             PlayerBody body = stick.PlayerBody != null ? stick.PlayerBody : (ownerPlayer != null ? ownerPlayer.PlayerBody : null);
-            bool isLeft = ownerPlayer != null && ownerPlayer.Handedness != null && ownerPlayer.Handedness.Value == PlayerHandedness.Left;
+            bool isLeft = ownerPlayer != null && ownerPlayer.Handedness == PlayerHandedness.Left;
 
             Vector3 rawBladeTip = stick.BladeHandlePosition;
             Vector3 rawShaftStart = stick.ShaftHandlePosition;
@@ -380,7 +380,7 @@ namespace PuckUltimateFrisbeeMod
                     return detectedType;
                 }
 
-                bool isLeft = holder.Handedness != null && holder.Handedness.Value == PlayerHandedness.Left;
+                bool isLeft = holder.Handedness == PlayerHandedness.Left;
 
                 if (detectedType == UltimateThrowType.Hammer || detectedType == UltimateThrowType.Scoober)
                 {
@@ -905,16 +905,44 @@ namespace PuckUltimateFrisbeeMod
         }
 
         public static bool IsWarmup =>
-        NetworkBehaviourSingleton<GameManager>.Instance == null ||
-        NetworkBehaviourSingleton<GameManager>.Instance.Phase == GamePhase.Warmup;
+            GlobalStateManager.GameState.Phase == GamePhase.Warmup ||
+            GlobalStateManager.GameState.Phase == GamePhase.None;
 
         public static bool IsLiveDiscPhase
         {
             get
             {
-                if (NetworkBehaviourSingleton<GameManager>.Instance == null) return true;
-                GamePhase phase = NetworkBehaviourSingleton<GameManager>.Instance.Phase;
-                return phase == GamePhase.Play || phase == GamePhase.Warmup;
+                GamePhase phase = GlobalStateManager.GameState.Phase;
+                return phase == GamePhase.Play || phase == GamePhase.Warmup || phase == GamePhase.None;
+            }
+        }
+
+        public static void FreezeDisc(Puck disc, RigidbodyConstraints constraints = RigidbodyConstraints.FreezeAll)
+        {
+            if (disc != null && disc.Rigidbody != null)
+            {
+                disc.Rigidbody.constraints = constraints;
+            }
+        }
+
+        public static void UnfreezeDisc(Puck disc)
+        {
+            if (disc != null && disc.Rigidbody != null)
+            {
+                disc.Rigidbody.constraints = RigidbodyConstraints.None;
+            }
+        }
+
+        public static void TeleportPlayerBody(PlayerBody body, Vector3 position, Quaternion rotation)
+        {
+            if (body == null) return;
+            body.transform.SetPositionAndRotation(position, rotation);
+            if (body.Rigidbody != null)
+            {
+                body.Rigidbody.position = position;
+                body.Rigidbody.rotation = rotation;
+                body.Rigidbody.linearVelocity = Vector3.zero;
+                body.Rigidbody.angularVelocity = Vector3.zero;
             }
         }
 
@@ -988,7 +1016,7 @@ namespace PuckUltimateFrisbeeMod
             if (holder == null || holder.PlayerBody == null || holder.Stick == null)
                 return UltimateThrowType.Backhand;
 
-            bool isLeft = holder.Handedness != null && holder.Handedness.Value == PlayerHandedness.Left;
+            bool isLeft = holder.Handedness == PlayerHandedness.Left;
             Vector2 stickAngle = holder.PlayerInput != null
                 ? (NetworkRoles.IsServer
                     ? holder.PlayerInput.StickRaycastOriginAngleInput.ServerValue
@@ -1110,7 +1138,7 @@ namespace PuckUltimateFrisbeeMod
                 if (disc.Rigidbody != null)
                 {
                     disc.Rigidbody.isKinematic = true;
-                    disc.Server_Freeze(RigidbodyConstraints.FreezeAll);
+                    FreezeDisc(disc, RigidbodyConstraints.FreezeAll);
                 }
                 UltimateNetworkSync.ServerBroadcastHolderState(receiver, 1, disc);
             }
@@ -1268,9 +1296,8 @@ namespace PuckUltimateFrisbeeMod
             if (responsibleTeam != PlayerTeam.Blue && responsibleTeam != PlayerTeam.Red)
                 return;
 
-            if (MonoBehaviourSingleton<PlayerManager>.Instance != null)
             {
-                bool hasActiveTeamMember = MonoBehaviourSingleton<PlayerManager>.Instance
+                bool hasActiveTeamMember = PlayerRegistry
                     .GetPlayers(false)
                     .Any(p => p != null && p.IsCharacterSpawned && UltimateRulesManager.GetTeam(p) == responsibleTeam);
 
@@ -1311,7 +1338,7 @@ namespace PuckUltimateFrisbeeMod
                 UltimateRulesManager.DiscStationaryStartTime = Time.time;
                 UltimateRulesManager.LastPreStallAnnounced = 0;
 
-                PlayerTeam? opposingTeam = Utils.GetOpposingTeam(responsibleTeam);
+                PlayerTeam? opposingTeam = PlayerUtils.GetOpposingTeam(responsibleTeam);
                 if (opposingTeam == null) return;
 
                 if (UltimateRulesManager.IsPullPlay)
@@ -1349,7 +1376,7 @@ namespace PuckUltimateFrisbeeMod
         public static void Postfix(Puck __instance)
         {
             if (!NetworkRoles.IsServer) return;
-            if (__instance.IsReplay != null && __instance.IsReplay.Value) return;
+            if (__instance.IsReplay) return;
 
             Rigidbody rb = __instance.Rigidbody;
             if (rb == null) return;
@@ -1371,9 +1398,9 @@ namespace PuckUltimateFrisbeeMod
 
             try
             {
-                if (NetworkBehaviourSingleton<GameManager>.Instance != null)
+                GamePhase currentPhase = GlobalStateManager.GameState.Phase;
+                if (currentPhase != GamePhase.None)
                 {
-                    GamePhase currentPhase = NetworkBehaviourSingleton<GameManager>.Instance.Phase;
                     if (currentPhase != UltimateRulesManager.LastObservedPhase)
                     {
                         GamePhase prevPhase = UltimateRulesManager.LastObservedPhase;
@@ -1430,7 +1457,7 @@ namespace PuckUltimateFrisbeeMod
                         UltimateRulesManager.IsHolderPivotLocked = false;
                         UltimateNetworkSync.ServerBroadcastHolderState(null, 0, __instance);
                         rb.isKinematic = false;
-                        __instance.Server_Unfreeze();
+                        UltimateRulesManager.UnfreezeDisc(__instance);
                         return;
                     }
 
@@ -1523,13 +1550,10 @@ namespace PuckUltimateFrisbeeMod
 
                     bool isLmbClutchHeld = UltimateDiveMod.ClientThrowClutchHeld.TryGetValue(clientId, out bool held) && held;
                     Vector2 currentStickAngle = holder.PlayerInput.StickRaycastOriginAngleInput.ServerValue;
-                    bool isLeftHanded = holder.Handedness != null && holder.Handedness.Value == PlayerHandedness.Left;
+                    bool isLeftHanded = holder.Handedness == PlayerHandedness.Left;
                     float pivotExt01 = UltimateRulesManager.GetPivotExtension01(holder);
 
-                    if (holder.PlayerBody.IsSprinting != null)
-                    {
-                        holder.PlayerBody.IsSprinting.Value = false;
-                    }
+                    PlayerBodyNetVars.SetIsSprinting(holder.PlayerBody, false);
 
                     // --- MARKER-BASED 10-SECOND STALL COUNT & DOUBLE-TEAM CHECK (runs BEFORE throw release) ---
                     if (!isWarmup && !UltimateRulesManager.IsPullPlay)
@@ -1561,7 +1585,7 @@ namespace PuckUltimateFrisbeeMod
                             UltimateRulesManager.ClearPivotAnchor(holder.OwnerClientId);
 
                             PlayerTeam pullerTeam = UltimateRulesManager.GetTeam(holder);
-                            PlayerTeam? receivingTeam = Utils.GetOpposingTeam(pullerTeam);
+                            PlayerTeam? receivingTeam = PlayerUtils.GetOpposingTeam(pullerTeam);
 
                             UltimateRulesManager.Holder = null;
                             UltimateRulesManager.IsHolderPivotLocked = false;
@@ -1680,9 +1704,8 @@ namespace PuckUltimateFrisbeeMod
                     ? discPos - vel * Time.fixedDeltaTime
                     : discPos;
 
-                if (MonoBehaviourSingleton<PlayerManager>.Instance != null)
                 {
-                    var allPlayers = MonoBehaviourSingleton<PlayerManager>.Instance.GetPlayers(false);
+                    var allPlayers = PlayerRegistry.GetPlayers(false);
 
                     Vector3 discUp = __instance.transform.up;
                     float discFlatness = Mathf.Clamp01(Mathf.Abs(discUp.y));
@@ -2169,12 +2192,10 @@ namespace PuckUltimateFrisbeeMod
             Vector3 aimForward,
             Rigidbody rb)
         {
-            if (MonoBehaviourSingleton<PlayerManager>.Instance == null) return false;
-
             PlayerTeam holderTeam = UltimateRulesManager.GetTeam(holder);
             if (holderTeam != PlayerTeam.Blue && holderTeam != PlayerTeam.Red) return false;
 
-            var allPlayers = MonoBehaviourSingleton<PlayerManager>.Instance.GetPlayers(false);
+            var allPlayers = PlayerRegistry.GetPlayers(false);
             Vector3 holderPos = holder.PlayerBody.transform.position;
 
             float dtRadius = UltimateRulesManager.DoubleTeamRadius;
@@ -2382,13 +2403,13 @@ namespace PuckUltimateFrisbeeMod
                 if (stallSec == 1 || stallSec == 5 || stallSec >= 7)
                 {
                     UltimateRulesManager.LastStallAnnounced = stallSec;
-                    string markerInfo = $" (Marked by #{closestMarker.Number.Value})";
+                    string markerInfo = $" (Marked by #{closestMarker.Number})";
                     UltimateRulesManager.BroadcastAnnouncement($"STALL {stallSec}...{markerInfo}", "#e67e22");
                 }
             }
             else if (UltimateRulesManager.StallCount >= UltimateRulesManager.StallDuration)
             {
-                PlayerTeam? opp = Utils.GetOpposingTeam(holderTeam);
+                PlayerTeam? opp = PlayerUtils.GetOpposingTeam(holderTeam);
                 UltimateRulesManager.BroadcastAnnouncement($"STALL 10! TURNOVER -> {opp} Disc!", "#e74c3c");
 
                 tracker.CancelArm();
@@ -2471,7 +2492,7 @@ namespace PuckUltimateFrisbeeMod
                         Mathf.Clamp(legalPivot.x, -maxX, maxX),
                         legalPivot.y,
                         Mathf.Clamp(legalPivot.z, -goalLineZ, goalLineZ));
-                    holder.PlayerBody.Server_Teleport(legalPivot, holder.PlayerBody.transform.rotation);
+                    UltimateRulesManager.TeleportPlayerBody(holder.PlayerBody, legalPivot, holder.PlayerBody.transform.rotation);
                 }
             }
 
@@ -2488,9 +2509,7 @@ namespace PuckUltimateFrisbeeMod
 
         private static void EnforcePrePullGoalLineOffsides()
         {
-            if (MonoBehaviourSingleton<PlayerManager>.Instance == null) return;
-
-            foreach (var player in MonoBehaviourSingleton<PlayerManager>.Instance.GetPlayers(false))
+            foreach (var player in PlayerRegistry.GetPlayers(false))
             {
                 if (!player.IsCharacterSpawned || player.PlayerBody == null) continue;
                 if (player == UltimateRulesManager.Holder) continue;
@@ -2531,18 +2550,15 @@ namespace PuckUltimateFrisbeeMod
             if (newPhase == GamePhase.Warmup)
             {
                 UltimateRulesManager.ResetPlayState();
-                if (MonoBehaviourSingleton<PlayerManager>.Instance != null)
+                foreach (var p in PlayerRegistry.GetPlayers(false))
                 {
-                    foreach (var p in MonoBehaviourSingleton<PlayerManager>.Instance.GetPlayers(false))
-                    {
-                        if (p != null && p.IsCharacterSpawned && p.PlayerBody != null)
-                            p.PlayerBody.Server_Unfreeze();
-                    }
+                    if (p != null && p.IsCharacterSpawned && p.PlayerBody != null)
+                        p.PlayerBody.Server_Unfreeze();
                 }
                 if (disc != null && disc.Rigidbody != null)
                 {
                     disc.Rigidbody.isKinematic = false;
-                    disc.Server_Unfreeze();
+                    UltimateRulesManager.UnfreezeDisc(disc);
                 }
                 return;
             }
@@ -2558,13 +2574,10 @@ namespace PuckUltimateFrisbeeMod
             {
                 SetupPullDiscAndTeam(disc, isPlayStart: true);
 
-                if (MonoBehaviourSingleton<PlayerManager>.Instance != null)
+                foreach (var p in PlayerRegistry.GetPlayers(false))
                 {
-                    foreach (var p in MonoBehaviourSingleton<PlayerManager>.Instance.GetPlayers(false))
-                    {
-                        if (p.IsCharacterSpawned && p.PlayerBody != null)
-                            p.PlayerBody.Server_Unfreeze();
-                    }
+                    if (p.IsCharacterSpawned && p.PlayerBody != null)
+                        p.PlayerBody.Server_Unfreeze();
                 }
                 UltimateRulesManager.BroadcastAnnouncement($"PULL! {UltimateRulesManager.PullingTeam}: Pick up the disc behind your line and Pull!", "#2ecc71");
             }
@@ -2577,9 +2590,7 @@ namespace PuckUltimateFrisbeeMod
 
         private static void EnforceGoalLineLineup(Puck disc)
         {
-            if (MonoBehaviourSingleton<PlayerManager>.Instance == null) return;
-
-            var players = MonoBehaviourSingleton<PlayerManager>.Instance.GetPlayers(false);
+            var players = PlayerRegistry.GetPlayers(false);
             int blueIdx = 0, redIdx = 0;
 
 
@@ -2596,7 +2607,7 @@ namespace PuckUltimateFrisbeeMod
                 Quaternion lookCenter = Quaternion.LookRotation(new Vector3(0f, 0f, -Mathf.Sign(teamZ)), Vector3.up);
                 if (Mathf.Abs(player.PlayerBody.transform.position.z - teamZ) > 1.5f)
                 {
-                    player.PlayerBody.Server_Teleport(lineupPos, lookCenter);
+                    UltimateRulesManager.TeleportPlayerBody(player.PlayerBody, lineupPos, lookCenter);
                 }
                 if (player.PlayerBody.Rigidbody == null || player.PlayerBody.Rigidbody.constraints != (RigidbodyConstraints)10)
                 {
@@ -2630,7 +2641,7 @@ namespace PuckUltimateFrisbeeMod
                     UltimateRulesManager.LastThrower = null;
                     UltimateRulesManager.SecondLastThrower = null;
                     UltimateRulesManager.WasDefensiveBlock = false;
-                    UltimateRulesManager.BroadcastAnnouncement($"DROPPED PULL by {UltimateRulesManager.LastDeflector.Username.Value}! TURNOVER -> {UltimateRulesManager.OffensiveTeam} Disc!", "#e74c3c");
+                    UltimateRulesManager.BroadcastAnnouncement($"DROPPED PULL by {UltimateRulesManager.LastDeflector.Username}! TURNOVER -> {UltimateRulesManager.OffensiveTeam} Disc!", "#e74c3c");
                     return;
                 }
 
@@ -2638,7 +2649,7 @@ namespace PuckUltimateFrisbeeMod
                 {
                     PlayerTeam throwerTeam = UltimateRulesManager.GetTeam(UltimateRulesManager.LastThrower);
                     UltimateRulesManager.LastTurnoverTeam = throwerTeam;
-                    UltimateRulesManager.OffensiveTeam = Utils.GetOpposingTeam(throwerTeam) ?? PlayerTeam.None;
+                    UltimateRulesManager.OffensiveTeam = PlayerUtils.GetOpposingTeam(throwerTeam) ?? PlayerTeam.None;
                 }
 
                 if (isOutOfBounds)
@@ -2653,7 +2664,7 @@ namespace PuckUltimateFrisbeeMod
             {
                 PlayerTeam throwerTeam = UltimateRulesManager.GetTeam(UltimateRulesManager.LastThrower);
                 UltimateRulesManager.LastTurnoverTeam = throwerTeam;
-                PlayerTeam? newOffense = Utils.GetOpposingTeam(throwerTeam);
+                PlayerTeam? newOffense = PlayerUtils.GetOpposingTeam(throwerTeam);
                 UltimateRulesManager.OffensiveTeam = newOffense ?? PlayerTeam.None;
                 string reason = isOutOfBounds ? "OUT OF BOUNDS!" : "TURNOVER!";
                 UltimateRulesManager.BroadcastAnnouncement($"{reason} {UltimateRulesManager.OffensiveTeam} Disc!", "#e74c3c");
@@ -2747,14 +2758,12 @@ namespace PuckUltimateFrisbeeMod
 
         public static void EnsureValidPullingTeam()
         {
-            if (MonoBehaviourSingleton<PlayerManager>.Instance == null) return;
-
             if (UltimateRulesManager.PullingTeam != PlayerTeam.Blue && UltimateRulesManager.PullingTeam != PlayerTeam.Red)
             {
                 UltimateRulesManager.PullingTeam = PlayerTeam.Blue;
             }
 
-            var teamPlayers = MonoBehaviourSingleton<PlayerManager>.Instance.GetPlayers(false)
+            var teamPlayers = PlayerRegistry.GetPlayers(false)
                 .Where(p => p != null && (UltimateRulesManager.GetTeam(p) == PlayerTeam.Blue || UltimateRulesManager.GetTeam(p) == PlayerTeam.Red))
                 .ToList();
 
@@ -2857,7 +2866,7 @@ namespace PuckUltimateFrisbeeMod
                 rb.position = groundSpot;
                 rb.rotation = flatRot;
                 disc.transform.SetPositionAndRotation(groundSpot, flatRot);
-                disc.Server_Freeze(RigidbodyConstraints.FreezeAll);
+                UltimateRulesManager.FreezeDisc(disc, RigidbodyConstraints.FreezeAll);
             }
 
             if (resetPreStallTimer || UltimateRulesManager.DiscStationaryStartTime <= 0f)
@@ -2883,7 +2892,7 @@ namespace PuckUltimateFrisbeeMod
             thrower.PlayerBody.Server_Unfreeze();
             UltimateRulesManager.ClearPivotAnchor(thrower.OwnerClientId);
             rb.isKinematic = false;
-            disc.Server_Unfreeze();
+            UltimateRulesManager.UnfreezeDisc(disc);
 
             float normalizedPower = tracker.GetCombinedThrowPower(throwType, pivotExtension01);
             float wobble = tracker.EstimatedWobble;
@@ -2989,10 +2998,10 @@ namespace PuckUltimateFrisbeeMod
             sbyte spinByte = (sbyte)(spinSign >= 0f ? 1 : -1);
 
             Player warmupReceiver = null;
-            if (UltimateRulesManager.IsWarmup && MonoBehaviourSingleton<PlayerManager>.Instance != null)
+            if (UltimateRulesManager.IsWarmup)
             {
                 float bestScore = float.MaxValue;
-                foreach (var p in MonoBehaviourSingleton<PlayerManager>.Instance.GetPlayers(false))
+                foreach (var p in PlayerRegistry.GetPlayers(false))
                 {
                     if (p == null || p == thrower || !p.IsCharacterSpawned || p.PlayerBody == null) continue;
                     if (UltimateNetworkSync.IsPlayerHoldingAnyDisc(p.OwnerClientId)) continue;
@@ -3028,11 +3037,11 @@ namespace PuckUltimateFrisbeeMod
                 PlayerTeam throwerTeam = UltimateRulesManager.GetTeam(thrower);
                 UltimateRulesManager.IsCurrentThrowPull = true;
                 UltimateRulesManager.IsPullPlay = false;
-                UltimateRulesManager.OffensiveTeam = Utils.GetOpposingTeam(throwerTeam) ?? PlayerTeam.None;
+                UltimateRulesManager.OffensiveTeam = PlayerUtils.GetOpposingTeam(throwerTeam) ?? PlayerTeam.None;
                 UltimateRulesManager.LastTurnoverTeam = throwerTeam;
                 string qualityTag = wobble >= 0.42f ? "wobbly" : "clean";
                 UltimateRulesManager.BroadcastAnnouncement(
-                    $"{thrower.Username.Value} pulls ({throwType}, {Mathf.RoundToInt(normalizedPower * 100f)}% {qualityTag})!",
+                    $"{thrower.Username} pulls ({throwType}, {Mathf.RoundToInt(normalizedPower * 100f)}% {qualityTag})!",
                     "#ffe97f");
             }
             else
@@ -3134,7 +3143,7 @@ namespace PuckUltimateFrisbeeMod
                 string playType = isHandTip
                     ? (isDefensivePlay ? "HAND BLOCK" : "BOBBLED")
                     : (isDefensivePlay ? "BODY BLOCK" : "BODY DEFLECTION");
-                UltimateRulesManager.BroadcastAnnouncement($"{playType} by #{deflector.Number.Value} {deflector.Username.Value}!", "#f39c12");
+                UltimateRulesManager.BroadcastAnnouncement($"{playType} by #{deflector.Number} {deflector.Username}!", "#f39c12");
             }
         }
 
@@ -3169,8 +3178,8 @@ namespace PuckUltimateFrisbeeMod
                 else
                 {
                     UltimateRulesManager.LastTurnoverTeam = previousThrower != null ? prevThrowerTeam : catcherTeam;
-                    UltimateRulesManager.OffensiveTeam = Utils.GetOpposingTeam(UltimateRulesManager.LastTurnoverTeam) ?? PlayerTeam.None;
-                    UltimateRulesManager.BroadcastAnnouncement($"CAUGHT OUT OF BOUNDS by #{catcher.Number.Value} {catcher.Username.Value}! {UltimateRulesManager.OffensiveTeam} Disc!", "#e74c3c");
+                    UltimateRulesManager.OffensiveTeam = PlayerUtils.GetOpposingTeam(UltimateRulesManager.LastTurnoverTeam) ?? PlayerTeam.None;
+                    UltimateRulesManager.BroadcastAnnouncement($"CAUGHT OUT OF BOUNDS by #{catcher.Number} {catcher.Username}! {UltimateRulesManager.OffensiveTeam} Disc!", "#e74c3c");
                     UltimateRulesManager.GroundPickupUnlockTime = Time.time + 0.40f;
                     FlattenAndFreezeDiscOnGround(disc, disc.Rigidbody, GetLegalFieldSpotAfterTurnover(crossingSpot), resetPreStallTimer: true);
                 }
@@ -3209,7 +3218,7 @@ namespace PuckUltimateFrisbeeMod
             
 
             bool wasDivingCatch = UltimateDiveMod.IsPlayerDiving(catcher) ||
-                      (catcher.PlayerBody.HasFallen != null && catcher.PlayerBody.HasFallen.Value);
+                      catcher.PlayerBody.HasFallen;
 
             if (wasDivingCatch)
             {
@@ -3237,7 +3246,7 @@ namespace PuckUltimateFrisbeeMod
             }
 
             disc.Rigidbody.isKinematic = true;
-            disc.Server_Freeze(RigidbodyConstraints.FreezeAll);
+            UltimateRulesManager.FreezeDisc(disc, RigidbodyConstraints.FreezeAll);
             UltimateNetworkSync.ServerBroadcastHolderState(catcher, 1, disc);
 
             Vector3 catchSoundPos = UltimateRulesManager.GetHandWorldPosition(catcher.Stick);
@@ -3253,7 +3262,7 @@ namespace PuckUltimateFrisbeeMod
             if (UltimateRulesManager.IsPullPlay && !wasInFlight && UltimateRulesManager.LastThrower == null)
             {
                 UltimateRulesManager.OffensiveTeam = catcherTeam;
-                UltimateRulesManager.BroadcastAnnouncement($"#{catcher.Number.Value} {catcher.Username.Value} picked up the disc to Pull!", "#ffe97f");
+                UltimateRulesManager.BroadcastAnnouncement($"#{catcher.Number} {catcher.Username} picked up the disc to Pull!", "#ffe97f");
                 return;
             }
 
@@ -3265,16 +3274,16 @@ namespace PuckUltimateFrisbeeMod
                     {
                         if (UltimateRulesManager.IsInAttackingEndzone(catcher))
                         {
-                            UltimateRulesManager.BroadcastAnnouncement($"CALLAHAN GOAL! Intercepted in the Endzone by #{catcher.Number.Value} {catcher.Username.Value}!", "#9b59b6");
+                            UltimateRulesManager.BroadcastAnnouncement($"CALLAHAN GOAL! Intercepted in the Endzone by #{catcher.Number} {catcher.Username}!", "#9b59b6");
                             UltimateRulesManager.TriggerGoal(catcherTeam, catcher, null, null, disc);
                             return;
                         }
 
-                        UltimateRulesManager.BroadcastAnnouncement($"INTERCEPTION by #{catcher.Number.Value} {catcher.Username.Value}!", "#2ecc71");
+                        UltimateRulesManager.BroadcastAnnouncement($"INTERCEPTION by #{catcher.Number} {catcher.Username}!", "#2ecc71");
                     }
                     else
                     {
-                        UltimateRulesManager.BroadcastAnnouncement($"PULL CAUGHT by #{catcher.Number.Value} {catcher.Username.Value}!", "#2ecc71");
+                        UltimateRulesManager.BroadcastAnnouncement($"PULL CAUGHT by #{catcher.Number} {catcher.Username}!", "#2ecc71");
                     }
 
                     UltimateRulesManager.OffensiveTeam = catcherTeam;
@@ -3293,12 +3302,12 @@ namespace PuckUltimateFrisbeeMod
                 {
                     if (wasTipped)
                     {
-                        UltimateRulesManager.BroadcastAnnouncement($"SECOND-CHANCE CATCH off the tip by #{catcher.Number.Value} {catcher.Username.Value}!", "#2ecc71");
+                        UltimateRulesManager.BroadcastAnnouncement($"SECOND-CHANCE CATCH off the tip by #{catcher.Number} {catcher.Username}!", "#2ecc71");
                     }
 
                     if (UltimateRulesManager.IsInAttackingEndzone(catcher))
                     {
-                        UltimateRulesManager.BroadcastAnnouncement($"GOAL! Caught in the Endzone by #{catcher.Number.Value} {catcher.Username.Value}!", "#2ecc71");
+                        UltimateRulesManager.BroadcastAnnouncement($"GOAL! Caught in the Endzone by #{catcher.Number} {catcher.Username}!", "#2ecc71");
                         UltimateRulesManager.TriggerGoal(catcherTeam, catcher, previousThrower, UltimateRulesManager.SecondLastThrower, disc);
                         return;
                     }
@@ -3335,7 +3344,7 @@ namespace PuckUltimateFrisbeeMod
                 float clampedZ = Mathf.Clamp(pos.z, -goalLineZ, goalLineZ);
                 float clampedX = Mathf.Clamp(pos.x, -maxX, maxX);
                 Vector3 legalPivot = new Vector3(clampedX, pos.y, clampedZ);
-                holder.PlayerBody.Server_Teleport(legalPivot, holder.PlayerBody.transform.rotation);
+                UltimateRulesManager.TeleportPlayerBody(holder.PlayerBody, legalPivot, holder.PlayerBody.transform.rotation);
                 UltimateRulesManager.SetPivotAnchor(holder.OwnerClientId, legalPivot);
             }
         }
@@ -3446,12 +3455,12 @@ namespace PuckUltimateFrisbeeMod
         {
             if (__instance.PlayerMesh != null)
             {
-                __instance.PlayerMesh.SetLegsPadsActive(false);
+                __instance.PlayerMesh.SetLegPadsActive(false);
             }
         }
     }
 
-    [HarmonyPatch(typeof(StandardGameMode<StandardGameModeConfig>), "OnFaceOffStarted")]
+    [HarmonyPatch(typeof(StandardGameMode<StandardGameModeConfig>), "HandleFaceOffStarted")]
     public static class StandardGameMode_OnFaceOffStarted_Patch
     {
         [HarmonyPostfix]
@@ -3468,60 +3477,55 @@ namespace PuckUltimateFrisbeeMod
 
             if (!NetworkRoles.IsServer) return;
 
-            if (MonoBehaviourSingleton<PlayerManager>.Instance != null)
+            var players = PlayerRegistry.GetPlayers(false);
+            int blueIdx = 0, redIdx = 0;
+
+            foreach (var player in players)
             {
-                var players = MonoBehaviourSingleton<PlayerManager>.Instance.GetPlayers(false);
-                int blueIdx = 0, redIdx = 0;
+                if (!player.IsCharacterSpawned || player.PlayerBody == null) continue;
 
-                foreach (var player in players)
-                {
-                    if (!player.IsCharacterSpawned || player.PlayerBody == null) continue;
+                PlayerTeam pTeam = UltimateRulesManager.GetTeam(player);
+                float teamZ = (pTeam == PlayerTeam.Blue) ? UltimateRulesManager.EndzoneZThreshold : -UltimateRulesManager.EndzoneZThreshold;
+                int idx = (pTeam == PlayerTeam.Blue) ? blueIdx++ : redIdx++;
+                float xOffset = (idx - 1.5f) * 4.0f;
 
-                    PlayerTeam pTeam = UltimateRulesManager.GetTeam(player);
-                    float teamZ = (pTeam == PlayerTeam.Blue) ? UltimateRulesManager.EndzoneZThreshold : -UltimateRulesManager.EndzoneZThreshold;
-                    int idx = (pTeam == PlayerTeam.Blue) ? blueIdx++ : redIdx++;
-                    float xOffset = (idx - 1.5f) * 4.0f;
+                Vector3 lineupPos = new Vector3(xOffset, 0.25f, teamZ);
+                Quaternion lookCenter = Quaternion.LookRotation(new Vector3(0f, 0f, -Mathf.Sign(teamZ)), Vector3.up);
 
-                    Vector3 lineupPos = new Vector3(xOffset, 0.25f, teamZ);
-                    Quaternion lookCenter = Quaternion.LookRotation(new Vector3(0f, 0f, -Mathf.Sign(teamZ)), Vector3.up);
-
-                    player.PlayerBody.Server_Teleport(lineupPos, lookCenter);
-                    player.PlayerBody.Server_Freeze((RigidbodyConstraints)10);
-                }
+                UltimateRulesManager.TeleportPlayerBody(player.PlayerBody, lineupPos, lookCenter);
+                player.PlayerBody.Server_Freeze((RigidbodyConstraints)10);
             }
 
             UltimateRulesManager.BroadcastAnnouncement($"Line up on the Goal Lines! {UltimateRulesManager.PullingTeam} will Pull!", "#ffe97f");
         }
     }
 
-    [HarmonyPatch(typeof(PuckManager), "Server_SpawnPucksForPhase")]
+    [HarmonyPatch(typeof(PuckManager), "OnPucksForPhaseSpawnRequested")]
     public static class PuckManager_SingleDiscOnly_Patch
     {
         [HarmonyPostfix]
-        public static void Postfix(PuckManager __instance, GamePhase phase)
+        public static void Postfix(PuckManager __instance, PucksForPhaseSpawnRequested message)
         {
             if (!NetworkRoles.IsServer) return;
 
-            var pucks = __instance.GetPucks(false).ToList();
+            GamePhase phase = message.Phase;
+            var pucks = PuckRegistry.GetPucks(false).ToList();
 
             if (phase == GamePhase.Warmup)
             {
                 UltimateRulesManager.ResetPlayState();
 
-                if (MonoBehaviourSingleton<PlayerManager>.Instance != null)
+                foreach (var p in PlayerRegistry.GetPlayers(false))
                 {
-                    foreach (var p in MonoBehaviourSingleton<PlayerManager>.Instance.GetPlayers(false))
-                    {
-                        if (p != null && p.IsCharacterSpawned && p.PlayerBody != null)
-                            p.PlayerBody.Server_Unfreeze();
-                    }
+                    if (p != null && p.IsCharacterSpawned && p.PlayerBody != null)
+                        p.PlayerBody.Server_Unfreeze();
                 }
 
                 for (int i = 0; i < pucks.Count; i++)
                 {
                     if (pucks[i] == null || pucks[i].Rigidbody == null) continue;
                     pucks[i].Rigidbody.isKinematic = false;
-                    pucks[i].Server_Unfreeze();
+                    UltimateRulesManager.UnfreezeDisc(pucks[i]);
                     float xSpread = ((i % 5) - 2) * 5.0f;
                     float zSpread = ((i / 5) - 1) * 8.0f;
                     Vector3 warmupSpot = new Vector3(xSpread, UltimateVisualTuning.DiscHalfThickness + 0.05f, zSpread);
@@ -3535,7 +3539,7 @@ namespace PuckUltimateFrisbeeMod
             {
                 if (pucks[i] != null)
                 {
-                    __instance.Server_DespawnPuck(pucks[i]);
+                    EventManager.Trigger(new PuckDespawnRequested(pucks[i]));
                 }
             }
 
@@ -3570,27 +3574,27 @@ namespace PuckUltimateFrisbeeMod
             spawnRot = Quaternion.LookRotation(new Vector3(0f, 0f, isBlue ? -1f : 1f), Vector3.up);
         }
 
-        [HarmonyPatch(typeof(PlayerPosition), "OnNetworkPreSpawn")]
+        [HarmonyPatch(typeof(PlayerPosition), "Awake")]
         [HarmonyPrefix]
-        public static void ForcePositionAttackerPreSpawn(PlayerPosition __instance)
+        public static void ForcePositionAttackerAwake(PlayerPosition __instance)
         {
             if (__instance == null) return;
             __instance.Role = PlayerRole.Attacker;
             __instance.Name = Level_GrassStadiumSetup_Patch.MapHockeyPositionNameToNumber(__instance.Name, 0);
         }
 
-        [HarmonyPatch(typeof(PlayerPosition), "OnNetworkSpawn")]
+        [HarmonyPatch(typeof(PlayerPosition), "OnNetworkPostSpawn")]
         [HarmonyPrefix]
-        public static void ForcePositionAttackerOnSpawn(PlayerPosition __instance)
+        public static void ForcePositionAttackerOnPostSpawn(PlayerPosition __instance)
         {
             if (__instance == null) return;
             __instance.Role = PlayerRole.Attacker;
             __instance.Name = Level_GrassStadiumSetup_Patch.MapHockeyPositionNameToNumber(__instance.Name, 0);
         }
 
-        [HarmonyPatch(typeof(UIPositionSelect), "StylePosition")]
+        [HarmonyPatch(typeof(UIPositionSelect), "UpdatePosition")]
         [HarmonyPrefix]
-        public static void EnsurePositionNumberBeforeStyle(PlayerPosition playerPosition)
+        public static void EnsurePositionNumberBeforeUpdate(PlayerPosition playerPosition)
         {
             if (playerPosition == null) return;
             playerPosition.Role = PlayerRole.Attacker;
@@ -3639,29 +3643,6 @@ namespace PuckUltimateFrisbeeMod
         {
             role = PlayerRole.Attacker;
         }
-
-        [HarmonyPatch(typeof(PlayerBody), "Server_Teleport")]
-        [HarmonyPrefix]
-        public static void OverrideFaceOffTeleport(PlayerBody __instance, ref Vector3 position, ref Quaternion rotation)
-        {
-            if (__instance == null || __instance.Player == null) return;
-
-            if (NetworkBehaviourSingleton<GameManager>.Instance != null &&
-                NetworkBehaviourSingleton<GameManager>.Instance.Phase != GamePhase.FaceOff)
-            {
-                return;
-            }
-
-            if (Mathf.Abs(position.z) < UltimateRulesManager.EndzoneZThreshold - 2.0f)
-            {
-                Player player = __instance.Player;
-                PlayerTeam team = UltimateRulesManager.GetTeam(player);
-                if (team == PlayerTeam.Blue || team == PlayerTeam.Red)
-                {
-                    GetGoalLineSpawnForPlayer(player, out position, out rotation);
-                }
-            }
-        }
     }
 
     // =========================================================================
@@ -3677,14 +3658,12 @@ namespace PuckUltimateFrisbeeMod
         {
             string[] candidateMethods = new[]
             {
-                "Event_Client_OnPlayerRequestPositionSelect",
-                "Event_OnPlayerRequestPositionSelect",
-                "OnPlayerRequestPositionSelect",
-                "Server_SelectPositionRpc",
-                "Server_ClaimPosition"
+                "Client_RequestPositionSelectRpc",
+                "OnPositionSelectActionPerformed",
+                "OnPlayerPositionSelectRequested"
             };
 
-            Type[] candidateTypes = new[] { typeof(PlayerController), typeof(Player), typeof(PlayerPosition) };
+            Type[] candidateTypes = new[] { typeof(Player), typeof(PlayerPosition) };
 
             foreach (var type in candidateTypes)
             {
@@ -3700,7 +3679,7 @@ namespace PuckUltimateFrisbeeMod
                 }
             }
 
-            UltimateFrisbeePlugin.ModLogger.Info("Skipping BlockMidPlayRespawn patch (method not found on PlayerController).");
+            UltimateFrisbeePlugin.ModLogger.Info("Skipping BlockMidPlayRespawn patch (method not found on Player).");
             return false;
         }
 
@@ -3710,8 +3689,7 @@ namespace PuckUltimateFrisbeeMod
         [HarmonyPrefix]
         public static bool BlockPositionSelectDuringPlay()
         {
-            if (NetworkBehaviourSingleton<GameManager>.Instance != null &&
-                NetworkBehaviourSingleton<GameManager>.Instance.Phase == GamePhase.Play)
+            if (GlobalStateManager.GameState.Phase == GamePhase.Play)
             {
                 return false;
             }

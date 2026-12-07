@@ -470,7 +470,7 @@ namespace PuckUltimateFrisbeeMod
             bool isShiftHeldLocal = _player.IsLocalPlayer &&
                                     UnityEngine.InputSystem.Keyboard.current != null &&
                                     UnityEngine.InputSystem.Keyboard.current.leftShiftKey.isPressed;
-            bool isNetSprinting = _body.IsSprinting != null && _body.IsSprinting.Value;
+            bool isNetSprinting = _body.IsSprinting;
             bool isSprinting = isActuallyMoving && (isShiftHeldLocal || isNetSprinting || rawSpeed > 6.1f);
 
             // 2. Determine Strafe Direction (-1f = Left/Q, +1f = Right/E)
@@ -542,8 +542,8 @@ namespace PuckUltimateFrisbeeMod
                 currentTurn = _movement.TurnSpeed * (_movement.IsTurningLeft ? -1f : 1f);
             }
 
-            bool isCrouchingIdle = _body.IsSliding != null && _body.IsSliding.Value && !isActuallyMoving;
-            bool isFallenOrDiving = (_body.HasFallen != null && _body.HasFallen.Value) || UltimateDiveMod.IsPlayerDiving(_player);
+            bool isCrouchingIdle = _body.IsSliding && !isActuallyMoving;
+            bool isFallenOrDiving = _body.HasFallen || UltimateDiveMod.IsPlayerDiving(_player);
             bool isStrafing = Mathf.Abs(_smoothedStrafe) > 0.15f && isActuallyMoving;
 
             // 4. Send Parameters to Animator (Both fSpeed and fForward get Pos Y so whichever your Blend Tree uses works!)
@@ -790,7 +790,7 @@ namespace PuckUltimateFrisbeeMod
 
             if (_player == null || _player.Stick == null || _body == null) return;
 
-            bool isLeft = _player.Handedness != null && _player.Handedness.Value == PlayerHandedness.Left;
+            bool isLeft = _player.Handedness == PlayerHandedness.Left;
             Transform upperArm = isLeft ? _leftArm : _rightArm;
             Transform foreArm  = isLeft ? _leftForeArm : _rightForeArm;
             Transform hand     = isLeft ? _leftHand : _rightHand;
@@ -801,7 +801,7 @@ namespace PuckUltimateFrisbeeMod
             float wristRoll = _player.Stick.BladeAngle * UltimateVisualTuning.WristRollMultiplier;
             handAimRot = Quaternion.LookRotation(shaftDir, Vector3.up) * Quaternion.Euler(0f, 0f, wristRoll);
 
-            bool isFallen = _body.HasFallen != null && _body.HasFallen.Value;
+            bool isFallen = _body.HasFallen;
             bool isDiving = UltimateDiveMod.IsPlayerDiving(_player);
             if (isFallen && !isDiving)
             {
@@ -896,7 +896,7 @@ namespace PuckUltimateFrisbeeMod
                 {
                     SetActiveAndVisible(usernameTf);
                     usernameTf.SetParent(spineBone, false);
-                    string uname = player.Username.Value.ToString();
+                    string uname = player.Username ?? string.Empty;
                     Vector3 scale = new Vector3(1.25f, 0.5f, 1.0f);
                     if (uname.Length > 9) scale.x *= (9f / uname.Length);
                     usernameTf.localPosition = new Vector3(0.001f, 0.09f, -0.204f);
