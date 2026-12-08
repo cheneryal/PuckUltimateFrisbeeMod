@@ -119,6 +119,11 @@ namespace PuckUltimateFrisbeeMod
                     }
                 }
 
+                // Disable & release all B1572 MeshDecals (e.g. Rink/Decals/Markings, Center Logo,
+                // Neutral Zone decals, Board/Banner ads) so neither vanilla rebuilds nor reskin mods
+                // toggling MeshRenderer.enabled can draw hockey lines over the grass field.
+                DisableVanillaMeshDecals(__instance, existingGrassRoot);
+
                 int barrierLayer = ResolvePlayerBlockingLayer(iceLayer);
 
                 // Disable all indoor hockey rink reverb zones & filters for open outdoor acoustics
@@ -276,6 +281,31 @@ namespace PuckUltimateFrisbeeMod
 
                 // Disable all vanilla rink/arena colliders so nothing invisible blocks the grass field!
                 col.enabled = false;
+            }
+        }
+
+        private static void DisableVanillaMeshDecals(Level level, Transform protectedGrassRoot)
+        {
+            if (level == null) return;
+
+            foreach (var decal in UnityEngine.Object.FindObjectsByType<MeshDecal>(FindObjectsInactive.Include))
+            {
+                if (decal == null) continue;
+                if (decal.gameObject.scene != level.gameObject.scene) continue;
+                if (protectedGrassRoot != null && (decal.transform == protectedGrassRoot || decal.transform.IsChildOf(protectedGrassRoot)))
+                    continue;
+                if (decal.GetComponentInParent<Player>() != null || decal.GetComponentInParent<PlayerBody>() != null) continue;
+                if (decal.GetComponentInParent<Puck>() != null || decal.GetComponentInParent<Stick>() != null) continue;
+
+                // Disabling MeshDecal triggers OnDisable() -> Release(), clearing meshFilter.sharedMesh
+                // and freeing the generated decal mesh/RenderTexture.
+                decal.enabled = false;
+
+                var mr = decal.GetComponent<MeshRenderer>();
+                if (mr != null) mr.enabled = false;
+
+                if (decal.gameObject != level.gameObject)
+                    decal.gameObject.SetActive(false);
             }
         }
 
@@ -675,6 +705,33 @@ namespace PuckUltimateFrisbeeMod
     }
 
     
+
+    [HarmonyPatch(typeof(MeshDecal), "Build")]
+    public static class MeshDecal_DisableInStadium_Patch
+    {
+        private static readonly MethodInfo _releaseMethod = AccessTools.Method(typeof(MeshDecal), "Release");
+
+        [HarmonyPrefix]
+        public static bool Prefix(MeshDecal __instance)
+        {
+            if (__instance == null) return true;
+
+            Level parentLevel = __instance.GetComponentInParent<Level>();
+            if (parentLevel == null) return true;
+
+            Transform grassRoot = parentLevel.transform.Find("UltimateGrassFieldRoot");
+            if (grassRoot != null && (__instance.transform == grassRoot || __instance.transform.IsChildOf(grassRoot)))
+                return true;
+
+            if (__instance.GetComponentInParent<Player>() != null || __instance.GetComponentInParent<PlayerBody>() != null) return true;
+            if (__instance.GetComponentInParent<Puck>() != null || __instance.GetComponentInParent<Stick>() != null) return true;
+
+            _releaseMethod?.Invoke(__instance, null);
+            var mr = __instance.GetComponent<MeshRenderer>();
+            if (mr != null) mr.enabled = false;
+            return false;
+        }
+    }
 
     // =========================================================================
     // HIDE VANILLA MINIMAP & MUTE STICK-TO-ICE TAP/DRAG AUDIO
