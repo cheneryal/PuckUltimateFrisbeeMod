@@ -26,7 +26,11 @@ namespace PuckUltimateFrisbeeMod
         DiscTrack = 7,
         Jump = 8,
         Crouch = 9,
-        Sprint = 10
+        Sprint = 10,
+        // --- Warmup Helpers ---
+        RecallDisc = 11,
+        AutoPass = 12,
+        ToggleDiscGolf = 13
     }
 
     [Serializable]
@@ -39,7 +43,7 @@ namespace PuckUltimateFrisbeeMod
         public string StrafeLeft  = "<Keyboard>/q";
         public string StrafeRight = "<Keyboard>/e";
         public string ToggleHud   = "<Keyboard>/f1";
-        public string ToggleMenu  = "<Keyboard>/f4";
+        public string ToggleMenu  = "<Keyboard>/f6";
 
         // Base-Game Mod-Only Overrides ("" = Use Puck Base Game Bind)
         public string DiscTrack   = "";
@@ -62,12 +66,19 @@ namespace PuckUltimateFrisbeeMod
             if (string.IsNullOrWhiteSpace(StrafeRight)) StrafeRight = def.StrafeRight;
             if (string.IsNullOrWhiteSpace(ToggleHud))   ToggleHud   = def.ToggleHud;
             if (string.IsNullOrWhiteSpace(ToggleMenu))  ToggleMenu  = def.ToggleMenu;
+            if (string.IsNullOrWhiteSpace(RecallDisc))     RecallDisc     = def.RecallDisc;
+            if (string.IsNullOrWhiteSpace(AutoPass))       AutoPass       = def.AutoPass;
+            if (string.IsNullOrWhiteSpace(ToggleDiscGolf)) ToggleDiscGolf = def.ToggleDiscGolf;
 
             if (DiscTrack == null) DiscTrack = "";
             if (Jump      == null) Jump      = "";
             if (Crouch    == null) Crouch    = "";
             if (Sprint    == null) Sprint    = "";
         }
+        // Warmup Helpers
+        public string RecallDisc     = "<Keyboard>/r";
+        public string AutoPass       = "<Keyboard>/g";
+        public string ToggleDiscGolf = "<Keyboard>/h";
     }
 
     public static class UltimateKeybindManager
@@ -88,7 +99,7 @@ namespace PuckUltimateFrisbeeMod
         private static bool _initialized;
 
         // Cached zero-allocation ButtonControls for direct polling
-        private static readonly ButtonControl[] _cachedControls = new ButtonControl[11];
+        private static readonly ButtonControl[] _cachedControls = new ButtonControl[14];
         private static Keyboard _cachedKeyboardDevice;
         private static Mouse _cachedMouseDevice;
 
@@ -210,6 +221,9 @@ namespace PuckUltimateFrisbeeMod
                 case UltimateBindAction.Jump:        return Config.Jump;
                 case UltimateBindAction.Crouch:      return Config.Crouch;
                 case UltimateBindAction.Sprint:      return Config.Sprint;
+                case UltimateBindAction.RecallDisc:     return Config.RecallDisc;
+                case UltimateBindAction.AutoPass:       return Config.AutoPass;
+                case UltimateBindAction.ToggleDiscGolf: return Config.ToggleDiscGolf;
                 default: return "";
             }
         }
@@ -247,6 +261,9 @@ namespace PuckUltimateFrisbeeMod
                 case UltimateBindAction.Jump:        Config.Jump        = clean; break;
                 case UltimateBindAction.Crouch:      Config.Crouch      = clean; break;
                 case UltimateBindAction.Sprint:      Config.Sprint      = clean; break;
+                case UltimateBindAction.RecallDisc:     Config.RecallDisc     = clean; break;
+                case UltimateBindAction.AutoPass:       Config.AutoPass       = clean; break;
+                case UltimateBindAction.ToggleDiscGolf: Config.ToggleDiscGolf = clean; break;
             }
 
             InvalidateControlCache();

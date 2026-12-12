@@ -508,6 +508,13 @@ namespace PuckUltimateFrisbeeMod
 
             float visualGrassTopY = groundSurfaceY;
 
+            // Pre-warm the native base-game template material BEFORE instantiating any AssetBundle prefabs
+            // so bundle child renderers can never be mistaken for base-game materials.
+            if (!UltimateFrisbeePlugin.IsHeadlessServer)
+            {
+                UltimateAssetLoader.GetNativeTemplateMaterial();
+            }
+
             if (UltimateAssetLoader.CustomGrassFieldPrefab != null)
             {
                 GameObject customField = UnityEngine.Object.Instantiate(UltimateAssetLoader.CustomGrassFieldPrefab, fieldRoot.transform);
@@ -551,7 +558,10 @@ namespace PuckUltimateFrisbeeMod
                     for (int i = 0; i < mats.Length; i++)
                     {
                         if (mats[i] == null) continue;
-                        mats[i] = UltimateAssetLoader.ConvertBundleMaterialToNative(mats[i], isGrassMesh ? 0.08f : 0.15f, isGrassMesh);
+                        string matNameLower = (mats[i].name ?? string.Empty).ToLowerInvariant();
+                        bool isChalkMat = matNameLower.Contains("chalk") || matNameLower.Contains("line") || matNameLower.Contains("marking");
+                        bool isTurfMat = !isChalkMat && (isGrassMesh || matNameLower.Contains("turf") || matNameLower.Contains("grass"));
+                        mats[i] = UltimateAssetLoader.ConvertBundleMaterialToNative(mats[i], isTurfMat ? 0.08f : 0.15f, isTurfMat);
                     }
                     r.materials = mats;
                 }
@@ -587,12 +597,34 @@ namespace PuckUltimateFrisbeeMod
             }
             else
             {
-                Shader std = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard") ?? Shader.Find("Sprites/Default");
+                Material template = UltimateAssetLoader.GetNativeTemplateMaterial();
+                Shader std = template != null ? template.shader : (Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard") ?? Shader.Find("Sprites/Default"));
                 if (std != null && turfRenderer != null)
                 {
-                    var grassMat = new Material(std) { color = new Color(0.18f, 0.45f, 0.20f) };
+                    Material grassMat = template != null ? new Material(template) : new Material(std);
+                    Texture2D turfTex = UltimateAssetLoader.GetOrCreateProceduralTurfTexture(
+                        new Color(0.10f, 0.28f, 0.08f, 1f),
+                        new Color(0.26f, 0.54f, 0.15f, 1f),
+                        0.12f);
+                    grassMat.color = Color.white;
+                    if (grassMat.HasProperty("_BaseColor")) grassMat.SetColor("_BaseColor", Color.white);
+                    if (grassMat.HasProperty("_Color")) grassMat.SetColor("_Color", Color.white);
+                    Vector2 tileScale = new Vector2(35f, 35f);
+                    grassMat.mainTexture = turfTex;
+                    grassMat.mainTextureScale = tileScale;
+                    if (grassMat.HasProperty("_BaseMap"))
+                    {
+                        grassMat.SetTexture("_BaseMap", turfTex);
+                        grassMat.SetTextureScale("_BaseMap", tileScale);
+                    }
+                    if (grassMat.HasProperty("_MainTex"))
+                    {
+                        grassMat.SetTexture("_MainTex", turfTex);
+                        grassMat.SetTextureScale("_MainTex", tileScale);
+                    }
                     if (grassMat.HasProperty("_Smoothness")) grassMat.SetFloat("_Smoothness", 0.08f);
                     if (grassMat.HasProperty("_Glossiness")) grassMat.SetFloat("_Glossiness", 0.08f);
+                    if (grassMat.HasProperty("_Metallic")) grassMat.SetFloat("_Metallic", 0f);
                     turfRenderer.material = grassMat;
                 }
             }

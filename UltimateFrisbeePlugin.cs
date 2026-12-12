@@ -67,6 +67,8 @@ namespace PuckUltimateFrisbeeMod
                 UltimateRulesManager.Initialize();
                 UltimateMatchReporter.Initialize();
                 UltimateWindManager.Initialize();
+                UltimateWarmupPlayground.Initialize();
+                UltimateSeedingWebhook.Initialize();
                 UltimateDiveMod.EnsureNetworkRegistered();
                 UltimateKeybindManager.Initialize(PluginDirectory);
                 UltimateAppearanceManager.Initialize(PluginDirectory);
@@ -105,6 +107,8 @@ namespace PuckUltimateFrisbeeMod
                 UltimateRulesManager.Dispose();
                 UltimateMatchReporter.Dispose();
                 UltimateWindManager.Dispose();
+                UltimateWarmupPlayground.Dispose();
+                UltimateSeedingWebhook.Dispose();
                 UltimateDiveMod.Dispose();
                 UltimateKeybindManager.Dispose();
                 UltimateAppearanceManager.Dispose();

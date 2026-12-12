@@ -414,13 +414,20 @@ namespace PuckUltimateFrisbeeMod
 
         private static readonly KeybindRowInfo[] ModMechanicRows =
         {
-            new KeybindRowInfo { Action = UltimateBindAction.Throw,       Title = "Throw (Hold & Release)",   Description = "Hold to arm & whip, release to throw disc." },
-            new KeybindRowInfo { Action = UltimateBindAction.CancelThrow, Title = "Cancel Throw / Fake",      Description = "Cancel an armed throw mid-windup." },
-            new KeybindRowInfo { Action = UltimateBindAction.Dive,        Title = "Layout Dive",              Description = "Dive horizontally to catch or block." },
-            new KeybindRowInfo { Action = UltimateBindAction.StrafeLeft,  Title = "Strafe / Pivot Left",      Description = "Run left or lunge left around pivot foot." },
-            new KeybindRowInfo { Action = UltimateBindAction.StrafeRight, Title = "Strafe / Pivot Right",     Description = "Run right or lunge right around pivot foot." },
-            new KeybindRowInfo { Action = UltimateBindAction.ToggleHud,   Title = "Toggle Controls HUD",      Description = "Show or hide the bottom-right controls overlay." },
-            new KeybindRowInfo { Action = UltimateBindAction.ToggleMenu,  Title = "Open / Close Mod Menu",    Description = "Toggle this Athlete & Keybinds window." }
+            new KeybindRowInfo { Action = UltimateBindAction.Throw,       Title = "Throw (Hold & Release)", Description = "Hold to arm & whip, release to throw disc." },
+            new KeybindRowInfo { Action = UltimateBindAction.CancelThrow, Title = "Cancel Throw / Fake",    Description = "Cancel an armed throw mid-windup." },
+            new KeybindRowInfo { Action = UltimateBindAction.Dive,        Title = "Layout Dive",            Description = "Dive horizontally to catch or block." },
+            new KeybindRowInfo { Action = UltimateBindAction.StrafeLeft,  Title = "Strafe / Pivot Left",    Description = "Run left or lunge left around pivot foot." },
+            new KeybindRowInfo { Action = UltimateBindAction.StrafeRight, Title = "Strafe / Pivot Right",   Description = "Run right or lunge right around pivot foot." },
+            new KeybindRowInfo { Action = UltimateBindAction.ToggleHud,   Title = "Toggle Controls HUD",    Description = "Show or hide the bottom-right controls overlay." },
+            new KeybindRowInfo { Action = UltimateBindAction.ToggleMenu,  Title = "Open / Close Mod Menu",  Description = "Toggle this Athlete & Keybinds window." }
+        };
+
+        private static readonly KeybindRowInfo[] WarmupRows =
+        {
+            new KeybindRowInfo { Action = UltimateBindAction.RecallDisc,     Title = "Recall Disc / Lie", Description = "Snap idle disc to hand (or warp to golf lie)." },
+            new KeybindRowInfo { Action = UltimateBindAction.AutoPass,       Title = "Auto-Passer",       Description = "Launch a practice pass (V cycles mode)." },
+            new KeybindRowInfo { Action = UltimateBindAction.ToggleDiscGolf, Title = "18-Hole Disc Golf", Description = "Toggle the 18-hole stadium Disc Golf course." }
         };
 
         private static readonly KeybindRowInfo[] BaseOverrideRows =
@@ -434,7 +441,7 @@ namespace PuckUltimateFrisbeeMod
         public static UltimateCustomizationUI Instance { get; private set; }
         public static bool PanelOpen => Instance != null && Instance._isVisible;
         public static bool IsCapturingKeybind => Instance != null && Instance._isVisible && Instance._listeningAction.HasValue;
-        public static Key ToggleKey = Key.F4;
+        public static Key ToggleKey = Key.F6;
 
         private bool _isVisible;
         private MenuTab _activeTab = MenuTab.Appearance;
@@ -1138,7 +1145,7 @@ namespace PuckUltimateFrisbeeMod
             float rightX = x + colW + colGap;
 
             // =================================================================
-            // LEFT COLUMN: MOD-NATIVE MECHANICS
+            // LEFT COLUMN: MOD-NATIVE MECHANICS (7 rows)
             // =================================================================
             Rect leftCard = new Rect(x, y, colW, secH);
             DrawRect(leftCard, SectionBg);
@@ -1155,35 +1162,40 @@ namespace PuckUltimateFrisbeeMod
             }
 
             // =================================================================
-            // RIGHT COLUMN: BASE-GAME OVERRIDES (MOD-ONLY)
+            // RIGHT COLUMN: BASE-GAME OVERRIDES (4 rows) + WARMUP TOOLS (3 rows)
             // =================================================================
             Rect rightCard = new Rect(rightX, y, colW, secH);
             DrawRect(rightCard, SectionBg);
             DrawBorder(rightCard, PanelBorder, 1f);
 
-            DrawRect(new Rect(rightX + 14f, y + 14f, 4f, 18f), OverrideCol);
-            GUI.Label(new Rect(rightX + 26f, y + 12f, colW - 40f, 22f), "BASE-GAME OVERRIDES (MOD-ONLY)", _secStyle);
+            DrawRect(new Rect(rightX + 14f, y + 12f, 4f, 16f), OverrideCol);
+            GUI.Label(new Rect(rightX + 26f, y + 10f, colW - 40f, 20f), "BASE-GAME OVERRIDES (MOD-ONLY)", _secStyle);
 
-            float oRowY = y + 42f;
+            float oRowY = y + 34f;
             for (int i = 0; i < BaseOverrideRows.Length; i++)
             {
-                DrawKeybindRow(new Rect(rightX + 12f, oRowY, colW - 24f, 52f), BaseOverrideRows[i], isOverrideRow: true);
-                oRowY += 58f;
+                DrawKeybindRow(new Rect(rightX + 12f, oRowY, colW - 24f, 43f), BaseOverrideRows[i], isOverrideRow: true);
+                oRowY += 46f;
             }
 
-            // Info Box explaining base-game isolation
-            Rect infoRect = new Rect(rightX + 12f, oRowY + 4f, colW - 24f, (y + secH) - (oRowY + 16f));
-            DrawRect(infoRect, RowBg);
-            DrawRect(new Rect(infoRect.x, infoRect.y, 3f, infoRect.height), OverrideCol);
-            DrawBorder(infoRect, PanelBorder, 1f);
+            // Compact 1-line note explaining base-game isolation
+            GUI.Label(
+                new Rect(rightX + 14f, oRowY + 1f, colW - 28f, 16f),
+                "In-memory only · Base Puck settings stay untouched · Click ✕ to revert.",
+                _rowDescStyle);
 
-            GUI.Label(new Rect(infoRect.x + 14f, infoRect.y + 8f, infoRect.width - 24f, 20f),
-                "BASE GAME BINDS STAY UNTOUCHED", _bindTitleStyle);
-            GUI.Label(new Rect(infoRect.x + 14f, infoRect.y + 30f, infoRect.width - 24f, infoRect.height - 36f),
-                "• Overrides apply in memory only while this mod is active and never write to Puck's settings.\n" +
-                "• Leave as GAME DEFAULT to keep your Puck bind, or bind a separate mod key (e.g. Space to Jump while base Puck uses Mouse 4).\n" +
-                "• Supports Keyboard & Mouse 1–5. Press ESC to cancel or click ✕ to revert.",
-                _infoBodyStyle);
+            float warmupTop = oRowY + 21f;
+            DrawRect(new Rect(rightX + 12f, warmupTop, colW - 24f, 1f), PanelBorder);
+
+            DrawRect(new Rect(rightX + 14f, warmupTop + 8f, 4f, 16f), Accent);
+            GUI.Label(new Rect(rightX + 26f, warmupTop + 6f, colW - 40f, 20f), "WARMUP TOOLS", _secStyle);
+
+            float wRowY = warmupTop + 30f;
+            for (int i = 0; i < WarmupRows.Length; i++)
+            {
+                DrawKeybindRow(new Rect(rightX + 12f, wRowY, colW - 24f, 43f), WarmupRows[i], isOverrideRow: false);
+                wRowY += 46f;
+            }
 
             // =================================================================
             // FOOTER

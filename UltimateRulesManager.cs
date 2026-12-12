@@ -150,6 +150,17 @@ namespace PuckUltimateFrisbeeMod
             public bool IsDiscForceGrounded = false;
             public Vector3 ForcedGroundSpot = Vector3.zero;
             public float GroundPickupUnlockTime = 0f;
+            public Vector3 ReleaseOrigin = Vector3.zero;
+            public Vector3 PrevFlightPos = Vector3.zero;
+            public float PeakSpeedMs = 0f;
+            public float MaxHeightY = 0f;
+            public bool IsAutoPass = false;
+            public bool WarmupTelemetrySent = false;
+            public float InitialReleaseWobble = 0f;
+            public ulong DiscGolfOwnerClientId = ulong.MaxValue;
+            public int WarmupRallyStreak = 0;
+            public bool IsJackpotDisc = false;
+            public bool WasJackpotDouble = false;
         }
 
         public static readonly Dictionary<Puck, DiscFlightState> DiscStates = new Dictionary<Puck, DiscFlightState>();
@@ -1210,6 +1221,127 @@ namespace PuckUltimateFrisbeeMod
             ds.GroundPickupUnlockTime = UltimateRulesManager.GroundPickupUnlockTime;
         }
 
+        internal static void ServerGiveWarmupDiscToPlayer(Puck disc, Player player)
+        {
+            if (disc == null || player == null || !UltimateRulesManager.IsWarmup) return;
+            var ds = UltimateRulesManager.GetDiscState(disc);
+            LoadDiscState(ds);
+            try
+            {
+                UltimateRulesManager.IsDiscInFlight = false;
+                UltimateRulesManager.IsDiscTumblingOnGround = false;
+                UltimateRulesManager.IsDiscForceGrounded = false;
+                UltimateRulesManager.GroundPickupUnlockTime = 0f;
+                HandlePlayerCatch(disc, player);
+            }
+            finally
+            {
+                SaveDiscState(ds);
+                UltimateRulesManager.Holder = null;
+            }
+        }
+
+        internal static void ServerLaunchWarmupAutoPass(
+            Puck disc,
+            Player targetPlayer,
+            Vector3 origin,
+            Vector3 velocity,
+            Quaternion rotation,
+            float spinSign)
+        {
+            if (disc == null || disc.Rigidbody == null || !UltimateRulesManager.IsWarmup) return;
+            var ds = UltimateRulesManager.GetDiscState(disc);
+            LoadDiscState(ds);
+            try
+            {
+                Rigidbody rb = disc.Rigidbody;
+                rb.isKinematic = false;
+                UltimateRulesManager.UnfreezeDisc(disc);
+
+                disc.transform.SetPositionAndRotation(origin, rotation);
+                rb.position = origin;
+                rb.rotation = rotation;
+                rb.linearVelocity = velocity;
+                rb.angularVelocity = Vector3.zero;
+
+                UltimateRulesManager.Holder = null;
+                UltimateRulesManager.LastThrower = null;
+                UltimateRulesManager.SecondLastThrower = null;
+                UltimateRulesManager.IsHolderPivotLocked = false;
+                UltimateRulesManager.IsDiscInFlight = true;
+                UltimateRulesManager.IsDiscTumblingOnGround = false;
+                UltimateRulesManager.IsDiscForceGrounded = false;
+                UltimateRulesManager.WasTippedInFlight = false;
+                UltimateRulesManager.WasDefensiveBlock = false;
+                UltimateRulesManager.LastDeflector = null;
+                UltimateRulesManager.ActiveFlightThrowType = UltimateThrowType.Backhand;
+                UltimateRulesManager.ActiveFlightSpinSign = spinSign;
+                UltimateRulesManager.ActiveFlightWobble = 0.02f;
+                UltimateRulesManager.ReleaseTime = Time.time;
+                UltimateRulesManager.GroundPickupUnlockTime = 0f;
+
+                ds.ReleaseOrigin = origin;
+                ds.PrevFlightPos = origin;
+                ds.PeakSpeedMs = velocity.magnitude;
+                ds.MaxHeightY = origin.y;
+                ds.IsAutoPass = true;
+                ds.WarmupTelemetrySent = false;
+                ds.InitialReleaseWobble = 0.02f;
+
+                if (targetPlayer != null)
+                {
+                    UltimateNetworkSync.RecordPlayerDiscInteraction(targetPlayer, disc);
+                }
+                UltimateNetworkSync.ServerBroadcastHolderState(null, (sbyte)(spinSign >= 0f ? 1 : -1), disc, targetPlayer, 0.02f);
+                UltimateAudioManager.ServerBroadcastSound(UltimateSoundType.Pickup, origin, 0.85f, 1.15f);
+            }
+            finally
+            {
+                SaveDiscState(ds);
+                UltimateRulesManager.Holder = null;
+            }
+        }
+
+        internal static void ServerParkWarmupDisc(Puck disc, Vector3 spot)
+        {
+            if (disc == null || disc.Rigidbody == null || !UltimateRulesManager.IsWarmup) return;
+            var ds = UltimateRulesManager.GetDiscState(disc);
+            LoadDiscState(ds);
+            try
+            {
+                FlattenAndFreezeDiscOnGround(disc, disc.Rigidbody, spot);
+            }
+            finally
+            {
+                SaveDiscState(ds);
+                UltimateRulesManager.Holder = null;
+            }
+        }
+
+        internal static void ServerReleaseWarmupHolder(Puck disc)
+        {
+            if (disc == null || !UltimateRulesManager.IsWarmup) return;
+            var ds = UltimateRulesManager.GetDiscState(disc);
+            LoadDiscState(ds);
+            try
+            {
+                if (UltimateRulesManager.Holder != null)
+                {
+                    if (UltimateRulesManager.Holder.PlayerBody != null)
+                        UltimateRulesManager.Holder.PlayerBody.Server_Unfreeze();
+                    UltimateRulesManager.ClearPivotAnchor(UltimateRulesManager.Holder.OwnerClientId);
+                    UltimateRulesManager.Holder = null;
+                }
+                UltimateRulesManager.IsHolderPivotLocked = false;
+                UltimateNetworkSync.ServerBroadcastHolderState(null, 0, disc);
+            }
+            finally
+            {
+                SaveDiscState(ds);
+                UltimateRulesManager.Holder = null;
+            }
+        }
+
         private static void EnforceDiscSpaceBuffer(Player holder, IEnumerable<Player> allPlayers)
         {
             if (holder == null || holder.PlayerBody == null || allPlayers == null) return;
@@ -1385,6 +1517,7 @@ namespace PuckUltimateFrisbeeMod
             {
                 _lastWindTickTime = Time.fixedTime;
                 UltimateWindManager.ServerFixedUpdate();
+                UltimateWarmupPlayground.OnServerWarmupTick();
             }
 
 
@@ -1743,6 +1876,9 @@ namespace PuckUltimateFrisbeeMod
                     {
                         if (player == null || !player.IsCharacterSpawned || player.Stick == null || player.PlayerBody == null)
                             continue;
+                            
+                        if (isWarmup && !UltimateWarmupPlayground.CanPlayerInteractWithWarmupDisc(player, __instance, ds))
+                            continue;
 
                         if (isWarmup && UltimateNetworkSync.IsPlayerHoldingAnyDisc(player.OwnerClientId))
                             continue;
@@ -1996,7 +2132,10 @@ namespace PuckUltimateFrisbeeMod
                         Vector3 crossingSpot = UltimateRulesManager.WentOutOfBoundsInFlight
                             ? UltimateRulesManager.LastInBoundsFlightPos
                             : discPos;
-
+                        if (isWarmup)
+                        {
+                            UltimateWarmupPlayground.OnServerWarmupDiscGrounded(__instance, ds);
+                        }
                         if (isWarmup)
                         {
                             FlattenAndFreezeDiscOnGround(__instance, rb, GetWarmupSidelineReturnSpot(discPos));
@@ -2023,6 +2162,11 @@ namespace PuckUltimateFrisbeeMod
                     {
                         UltimateRulesManager.IsDiscTumblingOnGround = true;
                         UltimateRulesManager.FirstGroundTouchTime = Time.time;
+
+                        if (isWarmup)
+                        {
+                            UltimateWarmupPlayground.OnServerWarmupDiscGrounded(__instance, ds);
+                        }
 
                         if (!isWarmup)
                         {
@@ -2115,6 +2259,10 @@ namespace PuckUltimateFrisbeeMod
                 // -----------------------------------------------------------------
                 // E. FRISBEE AERODYNAMICS IN FLIGHT
                 // -----------------------------------------------------------------
+                if (isWarmup)
+                {
+                    UltimateWarmupPlayground.OnServerWarmupDiscFlightTick(__instance, ds, rb);
+                }
                 if (UltimateRulesManager.IsDiscInFlight && !UltimateRulesManager.IsDiscTumblingOnGround)
                 {
                     ApplyFrisbeeAerodynamics(__instance, rb);
@@ -2545,6 +2693,7 @@ namespace PuckUltimateFrisbeeMod
 
         private static void OnGamePhaseChanged(Puck disc, GamePhase prevPhase, GamePhase newPhase)
         {
+            UltimateWarmupPlayground.OnServerPhaseChanged(newPhase);
             Level_GrassStadiumSetup_Patch.MoveSpawnPositionsToGoalLines();
 
             if (newPhase == GamePhase.Warmup)
@@ -3023,6 +3172,11 @@ namespace PuckUltimateFrisbeeMod
 
             UltimateNetworkSync.RecordPlayerDiscInteraction(thrower, disc);
             UltimateNetworkSync.ServerBroadcastHolderState(null, spinByte, disc, warmupReceiver ?? thrower, wobble);
+            if (UltimateRulesManager.IsWarmup)
+            {
+                UltimateWarmupPlayground.OnServerDiscThrown(
+                    disc, UltimateRulesManager.GetDiscState(disc), thrower, launchPos, launchSpeed, throwType, wobble);
+            }
 
             UltimateSoundType sfxType = UltimateAudioManager.SelectThrowSoundType(
                 throwType, normalizedPower, wobble, launchPitchDeg, snapScore);
@@ -3219,6 +3373,12 @@ namespace PuckUltimateFrisbeeMod
 
             bool wasDivingCatch = UltimateDiveMod.IsPlayerDiving(catcher) ||
                       catcher.PlayerBody.HasFallen;
+
+            if (UltimateRulesManager.IsWarmup)
+            {
+                UltimateWarmupPlayground.OnServerWarmupDiscCaught(
+                    disc, UltimateRulesManager.GetDiscState(disc), catcher, wasInFlight, wasDivingCatch, wasTipped);
+            }
 
             if (wasDivingCatch)
             {
