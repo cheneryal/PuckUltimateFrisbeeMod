@@ -867,8 +867,8 @@ namespace PuckUltimateFrisbeeMod
             if (ds.IsJackpotDisc && disc == _serverJackpotDisc)
             {
                 _serverJackpotReleaseHolderAt = -1f;
-                if (_serverJackpotNextLaunchAt < 0f || _serverJackpotNextLaunchAt > Time.time + 2.2f)
-                    _serverJackpotNextLaunchAt = Time.time + 2.2f;
+                if (_serverJackpotNextLaunchAt < 0f || _serverJackpotNextLaunchAt > Time.time + 4.5f)
+                    _serverJackpotNextLaunchAt = Time.time + 4.5f;
             }
 
             if (thrower != null &&
@@ -926,7 +926,7 @@ namespace PuckUltimateFrisbeeMod
             if (_serverJackpotActive && ds.IsJackpotDisc && disc == _serverJackpotDisc && _serverJackpotRoundInFlight)
             {
                 _serverJackpotRoundInFlight = false;
-                _serverJackpotNextLaunchAt = Time.time + 2.4f;
+                _serverJackpotNextLaunchAt = Time.time + 5.0f;
 
                 // Bobble / Drop penalty (-50 pts)
                 if (ds.WasTippedInFlight && ds.LastDeflector != null)
@@ -1188,7 +1188,7 @@ namespace PuckUltimateFrisbeeMod
             {
                 _serverJackpotRoundInFlight = false;
                 _serverJackpotReleaseHolderAt = -1f;
-                _serverJackpotNextLaunchAt = Time.time + 2.5f;
+                _serverJackpotNextLaunchAt = Time.time + 4.5f;
                 _serverJackpotStatusText = "First huck launching...";
 
                 ServerBroadcastTelemetryCard(
@@ -1275,10 +1275,10 @@ namespace PuckUltimateFrisbeeMod
             }
 
             // Safety timeout if a Jackpot disc somehow flew away without grounding
-            if (_serverJackpotRoundInFlight && (now - _serverJackpotRoundLaunchedAt) > 9.0f)
+            if (_serverJackpotRoundInFlight && (now - _serverJackpotRoundLaunchedAt) > 11.0f)
             {
                 _serverJackpotRoundInFlight = false;
-                _serverJackpotNextLaunchAt = now + 1.5f;
+                _serverJackpotNextLaunchAt = now + 3.5f;
             }
 
             // Launch next Jackpot Huck!
@@ -1294,29 +1294,46 @@ namespace PuckUltimateFrisbeeMod
             Vector3 startVel,
             float targetY,
             Vector3 windVel,
+            float rbDamping,
             out Vector3 landPos,
             out float flightTime)
         {
-            const float dt = 0.05f;
+            const float dt = 0.025f;
             float g = Mathf.Abs(Physics.gravity.y);
             Vector3 pos = startPos;
             Vector3 vel = startVel;
             flightTime = 0f;
 
-            for (int step = 0; step < 140; step++)
+            for (int step = 0; step < 300; step++)
             {
                 Vector3 airVel = vel - windVel;
+                float totalAirSpd = airVel.magnitude;
                 float horizAirSpd = new Vector2(airVel.x, airVel.z).magnitude;
                 float horizGndSpd = new Vector2(vel.x, vel.z).magnitude;
 
-                float speedLiftFactor = Mathf.Clamp01(horizAirSpd / 8.0f);
-                float headwindBonus = Mathf.Clamp((horizAirSpd - horizGndSpd) * 0.035f, -0.12f, 0.18f);
-                float liftAccel = g * Mathf.Clamp((0.84f + headwindBonus) * speedLiftFactor, 0.10f, 1.12f);
-                if (vel.y > 0.5f)
-                    liftAccel *= Mathf.Clamp01(1.0f - (vel.y / 13.5f));
+                if (totalAirSpd > 0.35f)
+                {
+                    // Match ApplyFrisbeeAerodynamics AoA lift & high-descent drag accurately
+                    float sinAlpha = Mathf.Clamp(-airVel.y / totalAirSpd, -1f, 1f);
+                    float aoaDeg = Mathf.Asin(sinAlpha) * Mathf.Rad2Deg;
+                    float clampedAoA = Mathf.Clamp(aoaDeg, -12f, 24f);
+                    float aoaLiftBonus = clampedAoA * 0.019f;
 
-                Vector3 accel = Vector3.down * g + Vector3.up * liftAccel - airVel * 0.175f;
-                vel += accel * dt;
+                    float speedLiftFactor = Mathf.Clamp01(horizAirSpd / 8.0f);
+                    float headwindBonus = Mathf.Clamp((horizAirSpd - horizGndSpd) * 0.035f, -0.12f, 0.18f);
+                    float liftAccel = g * Mathf.Clamp((0.84f + aoaLiftBonus + headwindBonus) * speedLiftFactor, 0.10f, 1.16f);
+                    if (vel.y > 0.5f)
+                        liftAccel *= Mathf.Clamp01(1.0f - (vel.y / 13.5f));
+
+                    float linearDrag = 0.155f + Mathf.Max(0f, clampedAoA) * 0.009f + rbDamping;
+                    Vector3 accel = Vector3.down * g + Vector3.up * liftAccel - airVel * linearDrag;
+                    vel += accel * dt;
+                }
+                else
+                {
+                    vel += Vector3.down * g * dt;
+                }
+
                 pos += vel * dt;
                 flightTime += dt;
 
@@ -1361,46 +1378,47 @@ namespace PuckUltimateFrisbeeMod
             bool isLayoutSpecial = !isDouble && roll < 0.48f;
             ds.WasJackpotDouble = isDouble;
 
-            // Launch from 22m-26m south of the Jackpot Zone into a target well inside the gold ring
+            // Launch from 21m-25m south of the Jackpot Zone into the heart of the circle
             Vector3 launchOrigin = new Vector3(
-                UnityEngine.Random.Range(-8f, 8f),
+                UnityEngine.Random.Range(-7f, 7f),
                 1.5f,
-                JackpotZoneCenter.z - UnityEngine.Random.Range(22f, 26f));
+                JackpotZoneCenter.z - UnityEngine.Random.Range(21f, 25f));
 
             float ang = UnityEngine.Random.Range(0f, Mathf.PI * 2f);
-            float rad = UnityEngine.Random.Range(1.0f, JackpotZoneRadius - 3.0f);
-            float catchHeight = isLayoutSpecial ? 0.85f : 1.85f;
+            float rad = UnityEngine.Random.Range(0.5f, JackpotZoneRadius - 4.5f);
+            float catchHeight = isLayoutSpecial ? 0.85f : 1.75f;
             Vector3 targetSpot = new Vector3(
                 JackpotZoneCenter.x + Mathf.Cos(ang) * rad,
                 catchHeight,
-                JackpotZoneCenter.z + Mathf.Sin(ang) * rad);
+                JackpotZoneCenter.z + 1.5f + Mathf.Sin(ang) * rad);
 
-            float launchVy = isLayoutSpecial ? 3.8f : (isDouble ? 9.0f : 7.0f);
+            float launchVy = isLayoutSpecial ? 4.4f : (isDouble ? 9.5f : 7.6f);
             Vector3 windVel = UltimateWindManager.CurrentWindVelocity * UltimateWindManager.AerodynamicWindScale;
+            float rbDamping = _serverJackpotDisc.Rigidbody != null ? _serverJackpotDisc.Rigidbody.linearDamping : 0f;
 
             Vector3 horizDelta = targetSpot - launchOrigin;
             horizDelta.y = 0f;
-            Vector3 horizVel = horizDelta / (isLayoutSpecial ? 1.5f : 2.3f);
+            Vector3 horizVel = horizDelta / (isLayoutSpecial ? 1.4f : 2.1f);
 
-            // 5-iteration physics solver so the disc drops cleanly inside the Jackpot circle in any wind
-            for (int iter = 0; iter < 5; iter++)
+            // 8-iteration solver using exact AoA lift/drag & Rigidbody damping
+            for (int iter = 0; iter < 8; iter++)
             {
                 Vector3 trialVel = new Vector3(horizVel.x, launchVy, horizVel.z);
-                SimulateJackpotLanding(launchOrigin, trialVel, catchHeight, windVel, out Vector3 simLand, out float simTime);
+                SimulateJackpotLanding(launchOrigin, trialVel, catchHeight, windVel, rbDamping, out Vector3 simLand, out float simTime);
 
                 Vector3 errXZ = targetSpot - simLand;
                 errXZ.y = 0f;
-                if (errXZ.sqrMagnitude < 0.35f * 0.35f)
+                if (errXZ.sqrMagnitude < 0.25f * 0.25f)
                     break;
 
-                horizVel += (errXZ / Mathf.Max(0.85f, simTime)) * 0.90f;
-                if (horizVel.magnitude > 31f)
-                    horizVel = horizVel.normalized * 31f;
+                horizVel += (errXZ / Mathf.Max(0.80f, simTime)) * 0.95f;
+                if (horizVel.magnitude > 34f)
+                    horizVel = horizVel.normalized * 34f;
             }
 
             Vector3 launchVel = new Vector3(horizVel.x, launchVy, horizVel.z);
             Vector3 lookDir = horizVel.sqrMagnitude > 0.01f ? horizVel.normalized : Vector3.forward;
-            float discPitch = isLayoutSpecial ? -2.0f : -4.0f;
+            float discPitch = isLayoutSpecial ? -2.0f : -3.5f;
             Quaternion launchRot = Quaternion.LookRotation(lookDir, Vector3.up) * Quaternion.Euler(discPitch, 0f, 0f);
 
             Player firstParticipant = _serverJackpotParticipants
@@ -1476,8 +1494,8 @@ namespace PuckUltimateFrisbeeMod
                 for (int i = 0; i < keys.Count; i++) _serverJackpotScores[keys[i]] = 0;
 
                 _serverJackpotStatusText = $"{uname} WON! New round starting...";
-                _serverJackpotReleaseHolderAt = Time.time + 1.4f;
-                _serverJackpotNextLaunchAt = Time.time + 4.2f;
+                _serverJackpotReleaseHolderAt = Time.time + 1.8f;
+                _serverJackpotNextLaunchAt = Time.time + 6.5f;
             }
             else
             {
@@ -1492,8 +1510,8 @@ namespace PuckUltimateFrisbeeMod
                 }
 
                 _serverJackpotStatusText = $"{uname} +{awarded}! Next huck soon...";
-                _serverJackpotReleaseHolderAt = Time.time + 1.15f;
-                _serverJackpotNextLaunchAt = Time.time + 2.6f;
+                _serverJackpotReleaseHolderAt = Time.time + 1.6f;
+                _serverJackpotNextLaunchAt = Time.time + 5.2f;
             }
 
             ServerBroadcastJackpotState();
