@@ -1038,49 +1038,67 @@ namespace PuckUltimateFrisbeeMod
 
             Player thrower = ds.LastThrower;
 
-            // 3. CO-OP RALLY STREAK (2+ distinct players completing consecutive passes in free warmup)
-            if (ds.DiscGolfOwnerClientId == ulong.MaxValue && thrower != null && thrower != catcher)
+            // 3. CO-OP RALLY STREAK (2+ distinct players completing genuine 6.5m+ passes in free warmup)
+            if (ds.DiscGolfOwnerClientId == ulong.MaxValue && !ds.IsJackpotDisc && thrower != null && thrower != catcher)
             {
-                ds.WarmupRallyStreak++;
-                int streak = ds.WarmupRallyStreak;
+                const float MinRallyDistMeters = 6.5f;
+                const float MinRallyFlightSeconds = 0.45f;
+                float flightSeconds = Time.time - ds.ReleaseTime;
 
-                string tName = string.IsNullOrEmpty(thrower.Username) ? "Player" : thrower.Username;
-                string cName = string.IsNullOrEmpty(catcher.Username) ? "Player" : catcher.Username;
-                bool isAirborneSky = catcher.PlayerBody != null && !catcher.PlayerBody.IsGrounded && !wasDivingCatch;
-
-                bool newRallyRecord = false;
-                if (streak >= 5 && streak > RecordBestRallyStreak)
+                if (dist < MinRallyDistMeters || flightSeconds < MinRallyFlightSeconds)
                 {
-                    RecordBestRallyStreak = streak;
-                    RecordBestRallyHolders = $"{tName} & {cName}";
-                    newRallyRecord = true;
-                    SavePersistentRecords();
-                    ServerBroadcastRecords();
-                }
-
-                if (newRallyRecord && (streak == 5 || streak % 5 == 0 || streak == RecordBestRallyStreak))
-                {
-                    ServerBroadcastTelemetryCard(
-                        $"NEW RALLY RECORD: {streak}!",
-                        $"{tName} & {cName} are on fire! Keep it off the grass!",
-                        "#f1c40f");
-                }
-                else if (streak >= 3 && (wasDivingCatch || isAirborneSky || wasTipped))
-                {
-                    string saveType = wasDivingCatch ? "LAYOUT RALLY SAVE!" : (wasTipped ? "TIP-IN RALLY SAVE!" : "SKY RALLY SAVE!");
-                    string sub = $"{cName} kept the x{streak} rally alive! ({dist:F1}m)";
-                    ServerSendTelemetryCard(catcher.OwnerClientId, $"{saveType} (x{streak})", sub, "#2ecc71");
-                    ServerSendTelemetryCard(thrower.OwnerClientId, $"{saveType} (x{streak})", sub, "#2ecc71");
-                }
-                else if (streak == 3 || streak == 5 || (streak >= 10 && streak % 5 == 0))
-                {
-                    string sub = $"{tName} ↔ {cName} • {streak} consecutive catches!";
-                    if (streak >= 10)
-                        ServerBroadcastTelemetryCard($"RALLY STREAK: {streak}!", sub, "#2ecc71");
-                    else
+                    if (ds.WarmupRallyStreak >= 3)
                     {
-                        ServerSendTelemetryCard(catcher.OwnerClientId, $"RALLY STREAK: {streak}!", sub, "#4a9eff");
-                        ServerSendTelemetryCard(thrower.OwnerClientId, $"RALLY STREAK: {streak}!", sub, "#4a9eff");
+                        ServerSendTelemetryCard(
+                            thrower.OwnerClientId,
+                            "TOO CLOSE FOR RALLY",
+                            $"Passes must travel {MinRallyDistMeters:F1}m+ in flight to build the streak.",
+                            "#95a5a6");
+                    }
+                }
+                else
+                {
+                    ds.WarmupRallyStreak++;
+                    int streak = ds.WarmupRallyStreak;
+
+                    string tName = string.IsNullOrEmpty(thrower.Username) ? "Player" : thrower.Username;
+                    string cName = string.IsNullOrEmpty(catcher.Username) ? "Player" : catcher.Username;
+                    bool isAirborneSky = catcher.PlayerBody != null && !catcher.PlayerBody.IsGrounded && !wasDivingCatch;
+
+                    bool newRallyRecord = false;
+                    if (streak >= 5 && streak > RecordBestRallyStreak)
+                    {
+                        RecordBestRallyStreak = streak;
+                        RecordBestRallyHolders = $"{tName} & {cName}";
+                        newRallyRecord = true;
+                        SavePersistentRecords();
+                        ServerBroadcastRecords();
+                    }
+
+                    if (newRallyRecord && (streak == 5 || streak % 5 == 0 || streak == RecordBestRallyStreak))
+                    {
+                        ServerBroadcastTelemetryCard(
+                            $"NEW RALLY RECORD: {streak}!",
+                            $"{tName} & {cName} are on fire! Keep it off the grass!",
+                            "#f1c40f");
+                    }
+                    else if (streak >= 3 && (wasDivingCatch || isAirborneSky || wasTipped))
+                    {
+                        string saveType = wasDivingCatch ? "LAYOUT RALLY SAVE!" : (wasTipped ? "TIP-IN RALLY SAVE!" : "SKY RALLY SAVE!");
+                        string sub = $"{cName} kept the x{streak} rally alive! ({dist:F1}m)";
+                        ServerSendTelemetryCard(catcher.OwnerClientId, $"{saveType} (x{streak})", sub, "#2ecc71");
+                        ServerSendTelemetryCard(thrower.OwnerClientId, $"{saveType} (x{streak})", sub, "#2ecc71");
+                    }
+                    else if (streak == 3 || streak == 5 || (streak >= 10 && streak % 5 == 0))
+                    {
+                        string sub = $"{tName} ↔ {cName} • {streak} consecutive catches!";
+                        if (streak >= 10)
+                            ServerBroadcastTelemetryCard($"RALLY STREAK: {streak}!", sub, "#2ecc71");
+                        else
+                        {
+                            ServerSendTelemetryCard(catcher.OwnerClientId, $"RALLY STREAK: {streak}!", sub, "#4a9eff");
+                            ServerSendTelemetryCard(thrower.OwnerClientId, $"RALLY STREAK: {streak}!", sub, "#4a9eff");
+                        }
                     }
                 }
             }
@@ -1533,7 +1551,7 @@ namespace PuckUltimateFrisbeeMod
             if (player == null || !player.IsCharacterSpawned || player.PlayerBody == null || player.Stick == null)
                 return;
 
-            if (UltimateNetworkSync.IsPlayerHoldingAnyDisc(clientId))
+            if (UltimateNetworkSync.IsPlayerHoldingAnyDisc(clientId) || FindDiscHeldByPlayer(clientId) != null)
                 return;
 
             if (_serverGolfSessions.TryGetValue(clientId, out var sess) && sess.Active && sess.NextHoleAdvanceAt < 0f)
@@ -1555,6 +1573,12 @@ namespace PuckUltimateFrisbeeMod
                 Puck golfDisc = EnsureSessionDiscClaimed(player, sess);
                 if (golfDisc != null)
                 {
+                    if (IsDiscHeldByOtherPlayer(golfDisc, clientId, out Player golfHolder))
+                    {
+                        string hName = (golfHolder != null && !string.IsNullOrEmpty(golfHolder.Username)) ? golfHolder.Username : "Another player";
+                        ServerSendTelemetryCard(clientId, "DISC IN USE", $"{hName} is currently holding that disc.", "#e67e22");
+                        return;
+                    }
                     Puck_UltimatePhysicsAndCatch_Patch.ServerGiveWarmupDiscToPlayer(golfDisc, player);
                 }
                 else
@@ -1564,15 +1588,45 @@ namespace PuckUltimateFrisbeeMod
                 return;
             }
 
-            Puck idleDisc = FindBestIdleFreeWarmupDisc(player);
+            // Never forcibly strip the player's personal/preferred disc if another player (e.g., receiver) is holding it
+            Puck preferred = UltimateNetworkSync.GetPreferredDiscForClient(clientId);
+            Player preferredHolder = null;
+            bool preferredHeldByOther = preferred != null && IsDiscHeldByOtherPlayer(preferred, clientId, out preferredHolder);
+
+            Puck idleDisc = preferredHeldByOther
+                ? FindBestIdleFreeWarmupDisc(player, excludeDisc: preferred)
+                : FindBestIdleFreeWarmupDisc(player);
+
             if (idleDisc == null)
             {
-                ServerSendTelemetryCard(clientId, "NO IDLE DISC", "All free warmup discs are currently held.", "#e67e22");
+                if (preferredHeldByOther)
+                {
+                    string hName = (preferredHolder != null && !string.IsNullOrEmpty(preferredHolder.Username)) ? preferredHolder.Username : "Another player";
+                    ServerSendTelemetryCard(clientId, "DISC HELD BY RECEIVER", $"{hName} is holding your disc and no spare idle disc is free.", "#e67e22");
+                }
+                else
+                {
+                    ServerSendTelemetryCard(clientId, "NO IDLE DISC", "All free warmup discs are currently held.", "#e67e22");
+                }
+                return;
+            }
+
+            // Final invariant guard so recall can never strip a held disc from another player
+            if (IsDiscHeldByOtherPlayer(idleDisc, clientId, out Player otherHolder))
+            {
+                string hName = (otherHolder != null && !string.IsNullOrEmpty(otherHolder.Username)) ? otherHolder.Username : "Another player";
+                ServerSendTelemetryCard(clientId, "DISC IN USE", $"{hName} is currently holding that disc.", "#e67e22");
                 return;
             }
 
             UltimateRulesManager.GetDiscState(idleDisc).WarmupRallyStreak = 0;
             Puck_UltimatePhysicsAndCatch_Patch.ServerGiveWarmupDiscToPlayer(idleDisc, player);
+
+            if (preferredHeldByOther)
+            {
+                string hName = (preferredHolder != null && !string.IsNullOrEmpty(preferredHolder.Username)) ? preferredHolder.Username : "Another player";
+                ServerSendTelemetryCard(clientId, "RECALLED SPARE DISC", $"{hName} is holding your disc — gave you an idle disc instead.", "#4a9eff");
+            }
         }
 
         // =====================================================================
@@ -1821,7 +1875,8 @@ namespace PuckUltimateFrisbeeMod
             if (sess.ActiveCourseDisc != null)
             {
                 var curDs = UltimateRulesManager.GetDiscState(sess.ActiveCourseDisc);
-                if (curDs.DiscGolfOwnerClientId == player.OwnerClientId)
+                if (curDs.DiscGolfOwnerClientId == player.OwnerClientId &&
+                    !IsDiscHeldByOtherPlayer(sess.ActiveCourseDisc, player.OwnerClientId, out _))
                 {
                     if (sess.ActiveCourseDisc.NetworkObject != null)
                         ServerBroadcastDiscColor(sess.ActiveCourseDisc.NetworkObjectId, true, sess.DiscColor, player.OwnerClientId);
@@ -1843,7 +1898,7 @@ namespace PuckUltimateFrisbeeMod
                 candidate = FindBestIdleFreeWarmupDisc(player);
             }
 
-            if (candidate == null) return null;
+            if (candidate == null || IsDiscHeldByOtherPlayer(candidate, player.OwnerClientId, out _)) return null;
 
             var claimedDs = UltimateRulesManager.GetDiscState(candidate);
             claimedDs.DiscGolfOwnerClientId = player.OwnerClientId;
@@ -1924,7 +1979,7 @@ namespace PuckUltimateFrisbeeMod
             UltimateRulesManager.TeleportPlayerBody(player.PlayerBody, teeSpot, lookRot);
 
             Puck golfDisc = EnsureSessionDiscClaimed(player, sess);
-            if (golfDisc != null)
+            if (golfDisc != null && !IsDiscHeldByOtherPlayer(golfDisc, player.OwnerClientId, out _))
             {
                 var ds = UltimateRulesManager.GetDiscState(golfDisc);
                 if (ds.Holder != player)
@@ -2084,16 +2139,79 @@ namespace PuckUltimateFrisbeeMod
         // =====================================================================
         // SERVER HELPERS & OUTBOUND MESSAGES
         // =====================================================================
+        private static bool IsDiscHeldByAnyPlayer(Puck disc, out ulong holderClientId)
+        {
+            holderClientId = ulong.MaxValue;
+            if (disc == null) return false;
+
+            if (UltimateRulesManager.DiscStates.TryGetValue(disc, out var st) && st != null && st.Holder != null)
+            {
+                holderClientId = st.Holder.OwnerClientId;
+                return true;
+            }
+
+            if (disc.NetworkObject != null &&
+                UltimateNetworkSync.ClientDiscStates.TryGetValue(disc.NetworkObjectId, out var netSt) &&
+                netSt.HolderClientId != ulong.MaxValue)
+            {
+                Player netHolder = PlayerRegistry.GetPlayerByClientId(netSt.HolderClientId);
+                if (netHolder != null && netHolder.IsCharacterSpawned)
+                {
+                    holderClientId = netSt.HolderClientId;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool IsDiscHeldByOtherPlayer(Puck disc, ulong requesterClientId, out Player otherHolder)
+        {
+            otherHolder = null;
+            if (!IsDiscHeldByAnyPlayer(disc, out ulong holderCid))
+                return false;
+
+            if (holderCid == requesterClientId)
+                return false;
+
+            otherHolder = PlayerRegistry.GetPlayerByClientId(holderCid);
+            return true;
+        }
+
         private static bool IsDiscUnavailableForFreePlay(Puck disc)
         {
             if (disc == null) return true;
+            if (IsDiscHeldByAnyPlayer(disc, out _)) return true;
+
             if (UltimateRulesManager.DiscStates.TryGetValue(disc, out var st) && st != null)
             {
-                if (st.Holder != null) return true;
                 if (st.DiscGolfOwnerClientId != ulong.MaxValue) return true;
                 if (st.IsJackpotDisc) return true;
             }
             return false;
+        }
+
+        private static Puck FindBestIdleFreeWarmupDisc(Player player, Puck excludeDisc = null)
+        {
+            Puck preferred = UltimateNetworkSync.GetPreferredDiscForClient(player.OwnerClientId);
+            if (preferred != null && preferred != excludeDisc && !IsDiscUnavailableForFreePlay(preferred))
+                return preferred;
+
+            Vector3 pPos = player.PlayerBody != null ? player.PlayerBody.transform.position : Vector3.zero;
+            Puck best = null;
+            float bestDist = float.MaxValue;
+
+            foreach (Puck p in PuckRegistry.GetPucks(false))
+            {
+                if (p == null || p == excludeDisc || p.IsReplay || IsDiscUnavailableForFreePlay(p)) continue;
+                float d = (p.transform.position - pPos).sqrMagnitude;
+                if (d < bestDist)
+                {
+                    bestDist = d;
+                    best = p;
+                }
+            }
+            return best;
         }
 
         private static Puck FindDiscHeldByPlayer(ulong clientId)
@@ -2107,29 +2225,6 @@ namespace PuckUltimateFrisbeeMod
                 }
             }
             return null;
-        }
-
-        private static Puck FindBestIdleFreeWarmupDisc(Player player)
-        {
-            Puck preferred = UltimateNetworkSync.GetPreferredDiscForClient(player.OwnerClientId);
-            if (preferred != null && !IsDiscUnavailableForFreePlay(preferred))
-                return preferred;
-
-            Vector3 pPos = player.PlayerBody != null ? player.PlayerBody.transform.position : Vector3.zero;
-            Puck best = null;
-            float bestDist = float.MaxValue;
-
-            foreach (Puck p in PuckRegistry.GetPucks(false))
-            {
-                if (p == null || p.IsReplay || IsDiscUnavailableForFreePlay(p)) continue;
-                float d = (p.transform.position - pPos).sqrMagnitude;
-                if (d < bestDist)
-                {
-                    bestDist = d;
-                    best = p;
-                }
-            }
-            return best;
         }
 
         private static void ServerSendDiscGolfState(ulong targetClientId, PlayerDiscGolfSession sess)
@@ -2371,8 +2466,16 @@ namespace PuckUltimateFrisbeeMod
         private float _nextDiscScanTime;
 
         private Texture2D _whiteTex;
-        private GUIStyle _bannerStyle;
-        private GUIStyle _bannerSubStyle;
+        private float _cachedStyleScale = -1f;
+        private GUIStyle _bannerHeaderStyle;
+        private GUIStyle _bannerTagStyle;
+        private GUIStyle _sectionLabelStyle;
+        private GUIStyle _keycapStyle;
+        private GUIStyle _actionLabelStyle;
+        private GUIStyle _bodyRichStyle;
+        private GUIStyle _recordRowStyle;
+        private GUIStyle _leaderboardNameStyle;
+        private GUIStyle _leaderboardScoreStyle;
         private GUIStyle _cardTitleStyle;
         private GUIStyle _cardSubStyle;
         private GUIStyle _waypointStyle;
@@ -2980,7 +3083,12 @@ namespace PuckUltimateFrisbeeMod
         // =====================================================================
         // RIGHT-SIDE WARMUP CARD, STACKED TOASTS & 3D WAYPOINTS
         // =====================================================================
-        private void EnsureStyles()
+        private static float GetHudScale()
+        {
+            return Mathf.Clamp(Screen.height / 1080f, 0.92f, 1.45f);
+        }
+
+        private void EnsureStyles(float uiScale)
         {
             if (_whiteTex == null)
             {
@@ -2988,48 +3096,124 @@ namespace PuckUltimateFrisbeeMod
                 _whiteTex.SetPixel(0, 0, Color.white);
                 _whiteTex.Apply();
             }
-            if (_bannerStyle != null) return;
 
-            _bannerStyle = new GUIStyle(GUI.skin.label)
+            if (_bannerHeaderStyle != null && Mathf.Abs(uiScale - _cachedStyleScale) <= 0.02f)
+                return;
+
+            _cachedStyleScale = uiScale;
+
+            _bannerHeaderStyle = new GUIStyle(GUI.skin.label)
             {
-                fontSize = 12,
+                fontSize = Mathf.RoundToInt(15f * uiScale),
                 fontStyle = FontStyle.Bold,
-                alignment = TextAnchor.UpperLeft,
-                wordWrap = true,
-                normal = { textColor = new Color32(242, 245, 250, 255) }
+                alignment = TextAnchor.MiddleLeft,
+                wordWrap = false,
+                clipping = TextClipping.Clip,
+                normal = { textColor = Color.white }
             };
-            _bannerSubStyle = new GUIStyle(GUI.skin.label)
+
+            _bannerTagStyle = new GUIStyle(GUI.skin.label)
             {
-                fontSize = 11,
+                fontSize = Mathf.RoundToInt(12f * uiScale),
+                fontStyle = FontStyle.Bold,
+                alignment = TextAnchor.MiddleRight,
+                wordWrap = false,
+                normal = { textColor = new Color32(255, 224, 102, 255) }
+            };
+
+            _sectionLabelStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = Mathf.RoundToInt(11f * uiScale),
+                fontStyle = FontStyle.Bold,
+                alignment = TextAnchor.MiddleLeft,
+                wordWrap = false,
+                normal = { textColor = new Color32(150, 186, 232, 255) }
+            };
+
+            _keycapStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = Mathf.RoundToInt(12f * uiScale),
+                fontStyle = FontStyle.Bold,
+                alignment = TextAnchor.MiddleCenter,
+                wordWrap = false,
+                normal = { textColor = Color.white }
+            };
+
+            _actionLabelStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = Mathf.RoundToInt(13f * uiScale),
+                fontStyle = FontStyle.Bold,
+                alignment = TextAnchor.MiddleLeft,
+                wordWrap = false,
+                clipping = TextClipping.Clip,
+                normal = { textColor = new Color32(244, 248, 255, 255) }
+            };
+
+            _bodyRichStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = Mathf.RoundToInt(13f * uiScale),
                 alignment = TextAnchor.UpperLeft,
                 wordWrap = true,
-                normal = { textColor = new Color32(180, 195, 215, 255) }
+                richText = true,
+                normal = { textColor = new Color32(236, 242, 252, 255) }
             };
+
+            _recordRowStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = Mathf.RoundToInt(12.5f * uiScale),
+                alignment = TextAnchor.UpperLeft,
+                wordWrap = true,
+                richText = true,
+                normal = { textColor = new Color32(232, 240, 252, 255) }
+            };
+
+            _leaderboardNameStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = Mathf.RoundToInt(12.5f * uiScale),
+                fontStyle = FontStyle.Bold,
+                alignment = TextAnchor.MiddleLeft,
+                wordWrap = false,
+                clipping = TextClipping.Clip,
+                normal = { textColor = Color.white }
+            };
+
+            _leaderboardScoreStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = Mathf.RoundToInt(12.5f * uiScale),
+                fontStyle = FontStyle.Bold,
+                alignment = TextAnchor.MiddleRight,
+                wordWrap = false,
+                normal = { textColor = new Color32(255, 218, 72, 255) }
+            };
+
             _cardTitleStyle = new GUIStyle(GUI.skin.label)
             {
-                fontSize = 13,
+                fontSize = Mathf.RoundToInt(15f * uiScale),
                 fontStyle = FontStyle.Bold,
                 alignment = TextAnchor.UpperLeft,
                 wordWrap = true,
                 normal = { textColor = Color.white }
             };
+
             _cardSubStyle = new GUIStyle(GUI.skin.label)
             {
-                fontSize = 11,
+                fontSize = Mathf.RoundToInt(13f * uiScale),
                 alignment = TextAnchor.UpperLeft,
                 wordWrap = true,
-                normal = { textColor = new Color32(215, 225, 238, 255) }
+                normal = { textColor = new Color32(232, 239, 248, 255) }
             };
+
             _waypointStyle = new GUIStyle(GUI.skin.label)
             {
-                fontSize = 12,
+                fontSize = Mathf.RoundToInt(13f * uiScale),
                 fontStyle = FontStyle.Bold,
                 alignment = TextAnchor.MiddleCenter,
-                normal = { textColor = new Color32(255, 242, 160, 255) }
+                normal = { textColor = new Color32(255, 244, 165, 255) }
             };
+
             _remoteWaypointStyle = new GUIStyle(GUI.skin.label)
             {
-                fontSize = 11,
+                fontSize = Mathf.RoundToInt(12f * uiScale),
                 fontStyle = FontStyle.Bold,
                 alignment = TextAnchor.MiddleCenter,
                 normal = { textColor = Color.white }
@@ -3044,18 +3228,70 @@ namespace PuckUltimateFrisbeeMod
             GUI.color = prev;
         }
 
+        private void DrawBorder(Rect r, Color c, float t = 1f)
+        {
+            DrawRect(new Rect(r.x, r.y, r.width, t), c);
+            DrawRect(new Rect(r.x, r.yMax - t, r.width, t), c);
+            DrawRect(new Rect(r.x, r.y + t, t, Mathf.Max(0f, r.height - t * 2f)), c);
+            DrawRect(new Rect(r.xMax - t, r.y + t, t, Mathf.Max(0f, r.height - t * 2f)), c);
+        }
+
+        private void DrawShadowLabel(Rect r, string text, GUIStyle style, float alpha, Color textColor)
+        {
+            Color prev = GUI.color;
+            GUI.color = new Color(0f, 0f, 0f, 0.78f * alpha);
+            GUI.Label(new Rect(r.x + 1f, r.y + 1f, r.width, r.height), text, style);
+            GUI.color = new Color(textColor.r, textColor.g, textColor.b, textColor.a * alpha);
+            GUI.Label(r, text, style);
+            GUI.color = prev;
+        }
+
+        private void DrawKeyActionCell(Rect cell, string keyLabel, string actionLabel, Color keyAccent, float uiScale, bool highlightCell = false)
+        {
+            if (highlightCell)
+            {
+                DrawRect(cell, new Color(keyAccent.r, keyAccent.g, keyAccent.b, 0.22f));
+                DrawBorder(cell, new Color(keyAccent.r, keyAccent.g, keyAccent.b, 0.78f), 1.5f);
+            }
+            else
+            {
+                DrawRect(cell, new Color(1f, 1f, 1f, 0.055f));
+                DrawBorder(cell, new Color(1f, 1f, 1f, 0.13f), 1f);
+            }
+
+            float pad = Mathf.Round(4f * uiScale);
+            float keyH = cell.height - pad * 2f;
+            float keyW = Mathf.Max(keyH + Mathf.Round(5f * uiScale), Mathf.Round((keyLabel.Length * 8.5f + 12f) * uiScale));
+            keyW = Mathf.Min(keyW, cell.width * 0.42f);
+
+            Rect keyRect = new Rect(cell.x + pad, cell.y + pad, keyW, keyH);
+            DrawRect(keyRect, new Color(0.10f, 0.13f, 0.20f, 0.98f));
+            DrawBorder(keyRect, new Color(keyAccent.r, keyAccent.g, keyAccent.b, 0.92f), 1.5f);
+            DrawRect(new Rect(keyRect.x + 1f, keyRect.yMax - 2f, keyRect.width - 2f, 2f),
+                new Color(keyAccent.r, keyAccent.g, keyAccent.b, 0.48f));
+
+            DrawShadowLabel(keyRect, keyLabel, _keycapStyle, 1f, Color.white);
+
+            float labelX = keyRect.xMax + Mathf.Round(8f * uiScale);
+            Rect labelRect = new Rect(labelX, cell.y, Mathf.Max(10f, cell.xMax - labelX - pad), cell.height);
+            Color labelCol = highlightCell ? new Color(1f, 0.93f, 0.48f, 1f) : new Color(0.96f, 0.98f, 1f, 1f);
+            DrawShadowLabel(labelRect, actionLabel, _actionLabelStyle, 1f, labelCol);
+        }
+
         private void OnGUI()
         {
             if (!UltimateRulesManager.IsWarmup || UltimateCustomizationUI.PanelOpen) return;
-            EnsureStyles();
 
-            float panelBottomY = DrawWarmupLobbyBanner();
-            DrawRightSideToasts(panelBottomY + 12f);
-            DrawDiscGolfWaypoint();
-            DrawJackpotZoneWaypoint();
+            float uiScale = GetHudScale();
+            EnsureStyles(uiScale);
+
+            float panelBottomY = DrawWarmupLobbyBanner(uiScale);
+            DrawRightSideToasts(panelBottomY + Mathf.Round(12f * uiScale), uiScale);
+            DrawDiscGolfWaypoint(uiScale);
+            DrawJackpotZoneWaypoint(uiScale);
         }
 
-        private float DrawWarmupLobbyBanner()
+        private float DrawWarmupLobbyBanner(float uiScale)
         {
             int playerCount = PlayerRegistry.GetPlayers(false).Count(p => p != null);
             string recallKey = UltimateKeybindManager.GetDisplayLabel(UltimateBindAction.RecallDisc);
@@ -3063,14 +3299,90 @@ namespace PuckUltimateFrisbeeMod
             string golfKey = UltimateKeybindManager.GetDisplayLabel(UltimateBindAction.ToggleDiscGolf);
             string passMode = UltimateWarmupPlayground.ClientSelectedPassMode.ToString().ToUpper();
 
-            string headerLine;
-            string controlsLine;
+            float cardW = Mathf.Round(396f * uiScale);
+            float rightMargin = Mathf.Round(18f * uiScale);
+            float topY = Mathf.Round(176f * uiScale);
+            float accentW = Mathf.Round(5f * uiScale);
+            float padX = Mathf.Round(14f * uiScale);
+            float padY = Mathf.Round(10f * uiScale);
+            float headerH = Mathf.Round(36f * uiScale);
+            float sectionH = Mathf.Round(18f * uiScale);
+            float keyRowH = Mathf.Round(29f * uiScale);
+            float rowGap = Mathf.Round(6f * uiScale);
+            float colGap = Mathf.Round(8f * uiScale);
+            float dividerPad = Mathf.Round(9f * uiScale);
+
+            float x = Screen.width - cardW - rightMargin;
+            float contentX = x + accentW + padX;
+            float contentW = cardW - accentW - (padX * 2f);
+            float halfColW = (contentW - colGap) * 0.5f;
+
+            // Build persistent server records lines
+            var recLines = new List<string>();
+            if (UltimateWarmupPlayground.RecordBestRallyStreak >= 5)
+            {
+                recLines.Add(
+                    $"<color=#9BB8DB>Best Rally:</color>  <color=#FFD54F><b>{UltimateWarmupPlayground.RecordBestRallyStreak}</b></color> " +
+                    $"<color=#D8E6F8>({UltimateWarmupPlayground.RecordBestRallyHolders})</color>");
+            }
+            if (UltimateWarmupPlayground.RecordBestGolfVsPar < 900)
+            {
+                string bestTimePart = UltimateWarmupPlayground.RecordBestGolfTimeSeconds > 0f
+                    ? $" • {UltimateWarmupPlayground.FormatDuration(UltimateWarmupPlayground.RecordBestGolfTimeSeconds)}"
+                    : "";
+                recLines.Add(
+                    $"<color=#9BB8DB>Best Golf:</color>  <color=#69F0AE><b>{UltimateWarmupPlayground.FormatScoreVsPar(UltimateWarmupPlayground.RecordBestGolfVsPar)}</b></color>" +
+                    $"<color=#D8E6F8>{bestTimePart} ({UltimateWarmupPlayground.RecordBestGolfHolder})</color>");
+            }
+            if (UltimateWarmupPlayground.RecordFastestGolfSeconds > 0f)
+            {
+                recLines.Add(
+                    $"<color=#9BB8DB>Fastest Golf:</color>  <color=#4FC3F7><b>{UltimateWarmupPlayground.FormatDuration(UltimateWarmupPlayground.RecordFastestGolfSeconds)}</b></color> " +
+                    $"<color=#D8E6F8>({UltimateWarmupPlayground.FormatScoreVsPar(UltimateWarmupPlayground.RecordFastestGolfVsPar)}, {UltimateWarmupPlayground.RecordFastestGolfHolder})</color>");
+            }
+
+            float recordsBlockH = 0f;
+            var recHeights = new List<float>(recLines.Count);
+            if (recLines.Count > 0)
+            {
+                recordsBlockH = dividerPad + 1f + dividerPad + sectionH + Mathf.Round(3f * uiScale);
+                for (int i = 0; i < recLines.Count; i++)
+                {
+                    float hLine = _recordRowStyle.CalcHeight(new GUIContent(recLines[i]), contentW);
+                    recHeights.Add(hLine);
+                    recordsBlockH += hLine + Mathf.Round(3f * uiScale);
+                }
+            }
+
+            // Prepare mode-specific header & body measurements
+            bool inGolf = UltimateWarmupPlayground.ClientGolfActive;
+            bool inJackpot = !inGolf && UltimateWarmupPlayground.ClientLocalInJackpot;
+
+            string headerLeft;
+            string headerRight;
             Color barCol;
 
-            if (UltimateWarmupPlayground.ClientGolfActive)
+            string golfInfoRich = "";
+            float golfInfoH = 0f;
+
+            string jackpotStatusRich = "";
+            float jackpotStatusH = 0f;
+            string jackpotLegendRich = "";
+            float jackpotLegendH = 0f;
+            int jackpotBoardCount = 0;
+            float jackpotRowH = Mathf.Round(23f * uiScale);
+
+            string passHintRich = "";
+            float passHintH = 0f;
+
+            float bodyH = 0f;
+
+            if (inGolf)
             {
                 var h = UltimateWarmupPlayground.CourseHoles[UltimateWarmupPlayground.ClientGolfHoleIndex];
                 string scoreStr = UltimateWarmupPlayground.FormatScoreVsPar(UltimateWarmupPlayground.ClientGolfTotalVsPar);
+                string scoreHex = UltimateWarmupPlayground.ClientGolfTotalVsPar < 0 ? "#69F0AE"
+                    : (UltimateWarmupPlayground.ClientGolfTotalVsPar == 0 ? "#4FC3F7" : "#FF8A65");
 
                 string timerStr;
                 if (UltimateWarmupPlayground.ClientGolfElapsedBase >= 0f)
@@ -3085,86 +3397,183 @@ namespace PuckUltimateFrisbeeMod
                     timerStr = "0:00.0";
                 }
 
-                headerLine = $"DISC GOLF • HOLE {UltimateWarmupPlayground.ClientGolfHoleIndex + 1}/{UltimateWarmupPlayground.CourseHoles.Length} (PAR {h.Par})  •  {timerStr}";
-                controlsLine = $"{h.Name} • Stroke {UltimateWarmupPlayground.ClientGolfHoleStrokes} • Total {scoreStr}\n[{recallKey}] Warp to Lie  •  [{golfKey}] Exit Golf";
+                headerLeft = $"DISC GOLF  •  HOLE {UltimateWarmupPlayground.ClientGolfHoleIndex + 1}/{UltimateWarmupPlayground.CourseHoles.Length}";
+                headerRight = timerStr;
                 barCol = (Color)UltimateWarmupPlayground.ClientGolfDiscColor;
-            }
-            else if (UltimateWarmupPlayground.ClientLocalInJackpot)
-            {
-                headerLine = $"JACKPOT (FIRST TO {UltimateWarmupPlayground.JackpotWinScore})";
-                var lines = new List<string>();
-                if (!string.IsNullOrEmpty(UltimateWarmupPlayground.ClientJackpotStatus))
-                    lines.Add(UltimateWarmupPlayground.ClientJackpotStatus);
 
-                if (UltimateWarmupPlayground.ClientJackpotScores.Count > 0)
+                string elevTag = h.BasketHeight > 2f ? "  <color=#FFD54F><b>[ELEVATED]</b></color>" : "";
+                golfInfoRich =
+                    $"<b>{h.Name}</b>{elevTag}\n" +
+                    $"<color=#9BB8DB>Par</color> <b>{h.Par}</b>   •   <color=#9BB8DB>Stroke</color> <b>{UltimateWarmupPlayground.ClientGolfHoleStrokes}</b>   •   " +
+                    $"<color=#9BB8DB>Total</color> <color={scoreHex}><b>{scoreStr}</b></color>";
+                golfInfoH = _bodyRichStyle.CalcHeight(new GUIContent(golfInfoRich), contentW);
+
+                bodyH = golfInfoH + Mathf.Round(8f * uiScale) + keyRowH;
+            }
+            else if (inJackpot)
+            {
+                headerLeft = "JACKPOT ARENA";
+                headerRight = $"FIRST TO {UltimateWarmupPlayground.JackpotWinScore}";
+                barCol = new Color32(255, 210, 30, 255);
+
+                if (!string.IsNullOrEmpty(UltimateWarmupPlayground.ClientJackpotStatus))
                 {
-                    var topScores = UltimateWarmupPlayground.ClientJackpotScores
-                        .Take(4)
-                        .Select((s, idx) => $"{idx + 1}. {s.Name}: {s.Score}");
-                    lines.Add(string.Join("   ", topScores));
+                    jackpotStatusRich = $"<color=#FFE066><b>{UltimateWarmupPlayground.ClientJackpotStatus}</b></color>";
+                    jackpotStatusH = _bodyRichStyle.CalcHeight(new GUIContent(jackpotStatusRich), contentW);
+                    bodyH += jackpotStatusH + Mathf.Round(6f * uiScale);
                 }
-                lines.Add("Catch +100 • Sky +200 • Layout +300 • [J] Leave");
-                controlsLine = string.Join("\n", lines);
-                barCol = (Color)new Color32(255, 210, 30, 255);
+
+                jackpotLegendRich =
+                    "<color=#4FC3F7><b>Catch +100</b></color>  •  <color=#FFD54F><b>Sky +200</b></color>  •  " +
+                    "<color=#69F0AE><b>Layout +300</b></color>  •  <color=#FF7675>Drop -50</color>";
+                jackpotLegendH = _bodyRichStyle.CalcHeight(new GUIContent(jackpotLegendRich), contentW);
+                bodyH += jackpotLegendH + Mathf.Round(8f * uiScale);
+
+                jackpotBoardCount = Mathf.Min(UltimateWarmupPlayground.ClientJackpotScores.Count, 4);
+                if (jackpotBoardCount > 0)
+                {
+                    bodyH += (jackpotBoardCount * jackpotRowH) + ((jackpotBoardCount - 1) * Mathf.Round(4f * uiScale)) + Mathf.Round(8f * uiScale);
+                }
+
+                bodyH += keyRowH;
             }
             else
             {
-                headerLine = $"WARMUP PLAYGROUND • {playerCount} Online";
-                string jackpotHint = UltimateWarmupPlayground.ClientJackpotActive ? "[J] Join Jackpot!" : "[J] Jackpot";
-                controlsLine = $"[{recallKey}] Recall • [{passKey}] Pass ({passMode}/V) • [{golfKey}] Golf • {jackpotHint}";
-                barCol = (Color)new Color32(74, 158, 255, 255);
+                headerLeft = "WARMUP PLAYGROUND";
+                headerRight = $"{playerCount} ONLINE";
+                barCol = new Color32(74, 168, 255, 255);
+
+                passHintRich =
+                    $"<color=#9BB8DB>Press</color> <color=#FFFFFF><b>[V]</b></color> <color=#9BB8DB>to cycle Auto-Pass mode:</color> " +
+                    $"<color=#4FC3F7><b>{passMode}</b></color>";
+                passHintH = _recordRowStyle.CalcHeight(new GUIContent(passHintRich), contentW);
+
+                bodyH = sectionH + Mathf.Round(5f * uiScale)
+                      + keyRowH + rowGap + keyRowH
+                      + Mathf.Round(7f * uiScale) + passHintH;
             }
 
-            var recLines = new List<string>();
-            if (UltimateWarmupPlayground.RecordBestRallyStreak >= 5)
+            float cardH = headerH + padY + bodyH + recordsBlockH + padY;
+            Rect cardRect = new Rect(x, topY, cardW, cardH);
+
+            // Outer drop shadow + high-contrast backdrop + crisp border + left accent bar
+            DrawRect(new Rect(cardRect.x + 2f, cardRect.y + 3f, cardRect.width, cardRect.height), new Color(0f, 0f, 0f, 0.45f));
+            DrawRect(cardRect, new Color(0.05f, 0.07f, 0.11f, 0.91f));
+            DrawRect(new Rect(cardRect.x, cardRect.y, accentW, cardRect.height), barCol);
+            DrawBorder(cardRect, new Color(barCol.r, barCol.g, barCol.b, 0.55f), 1.5f);
+
+            // Tinted header strip
+            Rect headerStrip = new Rect(cardRect.x + accentW, cardRect.y, cardRect.width - accentW, headerH);
+            DrawRect(headerStrip, new Color(barCol.r, barCol.g, barCol.b, 0.22f));
+            DrawRect(new Rect(headerStrip.x, headerStrip.yMax - 1f, headerStrip.width, 1f), new Color(barCol.r, barCol.g, barCol.b, 0.45f));
+
+            float tagW = Mathf.Round(116f * uiScale);
+            Rect headerLeftRect = new Rect(contentX, cardRect.y, contentW - tagW - Mathf.Round(6f * uiScale), headerH);
+            Rect headerRightRect = new Rect(contentX + contentW - tagW, cardRect.y, tagW, headerH);
+            DrawShadowLabel(headerLeftRect, headerLeft, _bannerHeaderStyle, 1f, Color.white);
+            DrawShadowLabel(headerRightRect, headerRight, _bannerTagStyle, 1f, inGolf || inJackpot ? new Color(1f, 0.90f, 0.42f, 1f) : new Color(0.60f, 0.90f, 1f, 1f));
+
+            float curY = headerStrip.yMax + padY;
+
+            // Draw mode-specific body
+            if (inGolf)
             {
-                recLines.Add($"Best Rally: {UltimateWarmupPlayground.RecordBestRallyStreak} ({UltimateWarmupPlayground.RecordBestRallyHolders})");
+                GUI.Label(new Rect(contentX, curY, contentW, golfInfoH + 2f), golfInfoRich, _bodyRichStyle);
+                curY += golfInfoH + Mathf.Round(8f * uiScale);
+
+                DrawKeyActionCell(new Rect(contentX, curY, halfColW, keyRowH), recallKey, "Warp to Lie", barCol, uiScale);
+                DrawKeyActionCell(new Rect(contentX + halfColW + colGap, curY, halfColW, keyRowH), golfKey, "Exit Golf", new Color(1f, 0.52f, 0.36f), uiScale);
+                curY += keyRowH;
             }
-            if (UltimateWarmupPlayground.RecordBestGolfVsPar < 900)
+            else if (inJackpot)
             {
-                string bestTimePart = UltimateWarmupPlayground.RecordBestGolfTimeSeconds > 0f
-                    ? $", {UltimateWarmupPlayground.FormatDuration(UltimateWarmupPlayground.RecordBestGolfTimeSeconds)}"
-                    : "";
-                recLines.Add($"Best Golf: {UltimateWarmupPlayground.FormatScoreVsPar(UltimateWarmupPlayground.RecordBestGolfVsPar)}{bestTimePart} ({UltimateWarmupPlayground.RecordBestGolfHolder})");
+                if (jackpotStatusH > 0f)
+                {
+                    GUI.Label(new Rect(contentX, curY, contentW, jackpotStatusH + 2f), jackpotStatusRich, _bodyRichStyle);
+                    curY += jackpotStatusH + Mathf.Round(6f * uiScale);
+                }
+
+                GUI.Label(new Rect(contentX, curY, contentW, jackpotLegendH + 2f), jackpotLegendRich, _bodyRichStyle);
+                curY += jackpotLegendH + Mathf.Round(8f * uiScale);
+
+                for (int i = 0; i < jackpotBoardCount; i++)
+                {
+                    var entry = UltimateWarmupPlayground.ClientJackpotScores[i];
+                    Rect rowRect = new Rect(contentX, curY, contentW, jackpotRowH);
+                    DrawRect(rowRect, new Color(1f, 1f, 1f, 0.05f));
+
+                    float fill01 = Mathf.Clamp01((float)entry.Score / Mathf.Max(1, UltimateWarmupPlayground.JackpotWinScore));
+                    if (fill01 > 0.001f)
+                    {
+                        DrawRect(new Rect(rowRect.x, rowRect.y, rowRect.width * fill01, rowRect.height),
+                            new Color(1f, 0.82f, 0.16f, i == 0 ? 0.28f : 0.16f));
+                    }
+                    DrawBorder(rowRect, new Color(1f, 1f, 1f, 0.12f), 1f);
+
+                    float scoreW = Mathf.Round(88f * uiScale);
+                    float padIn = Mathf.Round(8f * uiScale);
+                    DrawShadowLabel(new Rect(rowRect.x + padIn, rowRect.y, rowRect.width - scoreW - padIn * 2f, rowRect.height),
+                        $"{i + 1}. {entry.Name}", _leaderboardNameStyle, 1f, Color.white);
+                    DrawShadowLabel(new Rect(rowRect.xMax - scoreW - padIn, rowRect.y, scoreW, rowRect.height),
+                        $"{entry.Score} / {UltimateWarmupPlayground.JackpotWinScore}", _leaderboardScoreStyle, 1f, new Color(1f, 0.88f, 0.35f, 1f));
+
+                    curY += jackpotRowH + (i < jackpotBoardCount - 1 ? Mathf.Round(4f * uiScale) : Mathf.Round(8f * uiScale));
+                }
+
+                DrawKeyActionCell(new Rect(contentX, curY, contentW, keyRowH), "J", "Leave Jackpot Arena", new Color(1f, 0.52f, 0.36f), uiScale);
+                curY += keyRowH;
             }
-            if (UltimateWarmupPlayground.RecordFastestGolfSeconds > 0f)
+            else
             {
-                recLines.Add($"Fastest Golf: {UltimateWarmupPlayground.FormatDuration(UltimateWarmupPlayground.RecordFastestGolfSeconds)} ({UltimateWarmupPlayground.FormatScoreVsPar(UltimateWarmupPlayground.RecordFastestGolfVsPar)}, {UltimateWarmupPlayground.RecordFastestGolfHolder})");
+                DrawShadowLabel(new Rect(contentX, curY, contentW, sectionH), "WARMUP ACTIVITIES", _sectionLabelStyle, 1f, new Color(0.62f, 0.82f, 1f, 1f));
+                curY += sectionH + Mathf.Round(5f * uiScale);
+
+                Color cyanAcc = new Color(0.28f, 0.85f, 1f);
+                Color blueAcc = new Color(0.36f, 0.66f, 1f);
+                Color greenAcc = new Color(0.24f, 0.90f, 0.52f);
+                Color goldAcc = new Color(1f, 0.84f, 0.20f);
+
+                DrawKeyActionCell(new Rect(contentX, curY, halfColW, keyRowH), recallKey, "Recall Disc", cyanAcc, uiScale);
+                DrawKeyActionCell(new Rect(contentX + halfColW + colGap, curY, halfColW, keyRowH), passKey, $"Auto-Pass ({passMode})", blueAcc, uiScale);
+                curY += keyRowH + rowGap;
+
+                bool jackpotLive = UltimateWarmupPlayground.ClientJackpotActive;
+                DrawKeyActionCell(new Rect(contentX, curY, halfColW, keyRowH), golfKey, "18-Hole Golf", greenAcc, uiScale);
+                DrawKeyActionCell(
+                    new Rect(contentX + halfColW + colGap, curY, halfColW, keyRowH),
+                    "J",
+                    jackpotLive ? "Join Jackpot!" : "Jackpot 500",
+                    goldAcc,
+                    uiScale,
+                    highlightCell: jackpotLive);
+                curY += keyRowH + Mathf.Round(7f * uiScale);
+
+                GUI.Label(new Rect(contentX, curY, contentW, passHintH + 2f), passHintRich, _recordRowStyle);
+                curY += passHintH;
             }
-            string recordLine = string.Join("\n", recLines);
 
-            const float cardW = 330f;
-            const float rightMargin = 16f;
-            const float padX = 12f;
-            const float padY = 8f;
-            float textW = cardW - (padX * 2f) - 6f;
-
-            float hHeader = _bannerStyle.CalcHeight(new GUIContent(headerLine), textW);
-            float hCtrl = _bannerSubStyle.CalcHeight(new GUIContent(controlsLine), textW);
-            float hRec = string.IsNullOrEmpty(recordLine) ? 0f : _bannerSubStyle.CalcHeight(new GUIContent(recordLine), textW);
-
-            float cardH = padY + hHeader + 3f + hCtrl + (hRec > 0f ? (3f + hRec) : 0f) + padY;
-            float x = Screen.width - cardW - rightMargin;
-            float y = 178f;
-
-            Rect r = new Rect(x, y, cardW, cardH);
-            DrawRect(r, new Color(0.07f, 0.08f, 0.11f, 0.80f));
-            DrawRect(new Rect(r.xMax - 4f, r.y, 4f, r.height), barCol);
-
-            float curY = r.y + padY;
-            GUI.Label(new Rect(r.x + padX, curY, textW, hHeader + 2f), headerLine, _bannerStyle);
-            curY += hHeader + 3f;
-            GUI.Label(new Rect(r.x + padX, curY, textW, hCtrl + 2f), controlsLine, _bannerSubStyle);
-            if (hRec > 0f)
+            // Draw Server Records section
+            if (recLines.Count > 0)
             {
-                curY += hCtrl + 3f;
-                GUI.Label(new Rect(r.x + padX, curY, textW, hRec + 2f), recordLine, _bannerSubStyle);
+                curY += dividerPad;
+                DrawRect(new Rect(contentX, curY, contentW, 1f), new Color(1f, 1f, 1f, 0.16f));
+                curY += 1f + dividerPad;
+
+                DrawShadowLabel(new Rect(contentX, curY, contentW, sectionH), "SERVER RECORDS", _sectionLabelStyle, 1f, new Color(1f, 0.86f, 0.42f, 1f));
+                curY += sectionH + Mathf.Round(3f * uiScale);
+
+                for (int i = 0; i < recLines.Count; i++)
+                {
+                    float hLine = recHeights[i];
+                    GUI.Label(new Rect(contentX, curY, contentW, hLine + 2f), recLines[i], _recordRowStyle);
+                    curY += hLine + Mathf.Round(3f * uiScale);
+                }
             }
 
-            return r.yMax;
+            return cardRect.yMax;
         }
 
-        private void DrawRightSideToasts(float startY)
+        private void DrawRightSideToasts(float startY, float uiScale)
         {
             var toasts = UltimateWarmupPlayground.ClientToasts;
             if (toasts.Count == 0) return;
@@ -3177,15 +3586,16 @@ namespace PuckUltimateFrisbeeMod
             }
             if (toasts.Count == 0) return;
 
-            const float cardW = 330f;
-            const float rightMargin = 16f;
-            const float padX = 12f;
-            const float padY = 8f;
-            const float gapY = 8f;
+            float cardW = Mathf.Round(396f * uiScale);
+            float rightMargin = Mathf.Round(18f * uiScale);
+            float accentW = Mathf.Round(5f * uiScale);
+            float padX = Mathf.Round(14f * uiScale);
+            float padY = Mathf.Round(10f * uiScale);
+            float gapY = Mathf.Round(9f * uiScale);
 
             float y = startY;
-            float maxBottomY = Screen.height - 250f;
-            float textW = cardW - (padX * 2f) - 6f;
+            float maxBottomY = Screen.height - Mathf.Round(180f * uiScale);
+            float textW = cardW - accentW - (padX * 2f);
 
             for (int i = toasts.Count - 1; i >= 0; i--)
             {
@@ -3197,40 +3607,46 @@ namespace PuckUltimateFrisbeeMod
                 float subH = string.IsNullOrEmpty(item.Subline)
                     ? 0f
                     : _cardSubStyle.CalcHeight(new GUIContent(item.Subline), textW);
-                float cardH = padY + titleH + (subH > 0f ? (3f + subH) : 0f) + padY;
+                float cardH = padY + titleH + (subH > 0f ? (Mathf.Round(4f * uiScale) + subH) : 0f) + padY;
 
                 if (y + cardH > maxBottomY)
                     break;
 
                 float slide01 = Mathf.Clamp01(age / 0.18f);
                 float easeOut = 1f - (1f - slide01) * (1f - slide01);
-                float slideOffset = (1f - easeOut) * 36f;
+                float slideOffset = (1f - easeOut) * Mathf.Round(42f * uiScale);
                 float alpha = remaining < 0.55f ? Mathf.Clamp01(remaining / 0.55f) : 1f;
 
                 float x = Screen.width - cardW - rightMargin + slideOffset;
                 Rect r = new Rect(x, y, cardW, cardH);
 
-                Color bg = new Color(0.07f, 0.08f, 0.11f, 0.84f * alpha);
+                Color bg = new Color(0.05f, 0.07f, 0.11f, 0.92f * alpha);
                 Color acc = item.Accent;
                 acc.a = alpha;
 
+                DrawRect(new Rect(r.x + 2f, r.y + 3f, r.width, r.height), new Color(0f, 0f, 0f, 0.42f * alpha));
                 DrawRect(r, bg);
-                DrawRect(new Rect(r.xMax - 4f, r.y, 4f, r.height), acc);
+                DrawRect(new Rect(r.x + accentW, r.y, r.width - accentW, r.height), new Color(acc.r, acc.g, acc.b, 0.08f * alpha));
+                DrawRect(new Rect(r.x, r.y, accentW, r.height), acc);
+                DrawBorder(r, new Color(acc.r, acc.g, acc.b, 0.58f * alpha), 1.5f);
 
-                Color prev = GUI.color;
-                GUI.color = new Color(1f, 1f, 1f, alpha);
-                GUI.Label(new Rect(r.x + padX, r.y + padY, textW, titleH + 2f), item.Headline, _cardTitleStyle);
+                float textX = r.x + accentW + padX;
+                DrawShadowLabel(new Rect(textX, r.y + padY, textW, titleH + 2f), item.Headline, _cardTitleStyle, alpha, Color.white);
                 if (subH > 0f)
                 {
-                    GUI.Label(new Rect(r.x + padX, r.y + padY + titleH + 3f, textW, subH + 2f), item.Subline, _cardSubStyle);
+                    DrawShadowLabel(
+                        new Rect(textX, r.y + padY + titleH + Mathf.Round(4f * uiScale), textW, subH + 2f),
+                        item.Subline,
+                        _cardSubStyle,
+                        alpha,
+                        new Color(0.91f, 0.94f, 0.98f, 1f));
                 }
-                GUI.color = prev;
 
                 y += cardH + gapY;
             }
         }
 
-        private void DrawDiscGolfWaypoint()
+        private void DrawDiscGolfWaypoint(float uiScale)
         {
             if (_activeHoleVisuals.Count == 0 || Camera.main == null) return;
 
@@ -3251,24 +3667,26 @@ namespace PuckUltimateFrisbeeMod
 
                 if (vis.IsLocalHole)
                 {
-                    Rect r = new Rect(guiX - 80f, guiY - 26f, 160f, 22f);
-                    DrawRect(r, new Color(0f, 0f, 0f, 0.62f));
-                    GUI.Label(r, $"PIN • {dist:F0}m • PAR {hole.Par}", _waypointStyle);
+                    float w = Mathf.Round(176f * uiScale);
+                    float h = Mathf.Round(26f * uiScale);
+                    Rect r = new Rect(guiX - w * 0.5f, guiY - h - 4f, w, h);
+                    DrawRect(r, new Color(0.05f, 0.07f, 0.11f, 0.82f));
+                    DrawBorder(r, new Color(1f, 0.86f, 0.25f, 0.75f), 1.5f);
+                    DrawShadowLabel(r, $"PIN • {dist:F0}m • PAR {hole.Par}", _waypointStyle, 1f, new Color(1f, 0.95f, 0.65f, 1f));
                 }
                 else if (dist <= 65f && !string.IsNullOrEmpty(vis.RemoteLabel))
                 {
-                    float w = Mathf.Clamp(vis.RemoteLabel.Length * 7.5f + 20f, 100f, 200f);
-                    Rect r = new Rect(guiX - w * 0.5f, guiY - 22f, w, 19f);
-                    DrawRect(r, new Color(0f, 0f, 0f, 0.48f));
-                    Color prev = GUI.color;
-                    GUI.color = (Color)vis.AccentColor;
-                    GUI.Label(r, vis.RemoteLabel, _remoteWaypointStyle);
-                    GUI.color = prev;
+                    float w = Mathf.Clamp((vis.RemoteLabel.Length * 8.0f + 24f) * uiScale, 110f * uiScale, 220f * uiScale);
+                    float h = Mathf.Round(22f * uiScale);
+                    Rect r = new Rect(guiX - w * 0.5f, guiY - h - 4f, w, h);
+                    DrawRect(r, new Color(0.05f, 0.07f, 0.11f, 0.72f));
+                    DrawBorder(r, new Color(vis.AccentColor.r / 255f, vis.AccentColor.g / 255f, vis.AccentColor.b / 255f, 0.7f), 1f);
+                    DrawShadowLabel(r, vis.RemoteLabel, _remoteWaypointStyle, 1f, (Color)vis.AccentColor);
                 }
             }
         }
 
-        private void DrawJackpotZoneWaypoint()
+        private void DrawJackpotZoneWaypoint(float uiScale)
         {
             if (!UltimateWarmupPlayground.ClientJackpotActive || Camera.main == null) return;
 
@@ -3277,13 +3695,16 @@ namespace PuckUltimateFrisbeeMod
             if (screenPos.z <= 0.1f) return;
 
             float dist = Vector3.Distance(Camera.main.transform.position, UltimateWarmupPlayground.JackpotZoneCenter);
-            if (dist < 14f) return; // Hide once you're standing inside the ring so it doesn't clutter your sky view
+            if (dist < 14f) return;
 
             float guiX = screenPos.x;
             float guiY = Screen.height - screenPos.y;
-            Rect r = new Rect(guiX - 95f, guiY - 24f, 190f, 22f);
-            DrawRect(r, new Color(0f, 0f, 0f, 0.58f));
-            GUI.Label(r, $"JACKPOT (500) • {dist:F0}m", _waypointStyle);
+            float w = Mathf.Round(210f * uiScale);
+            float h = Mathf.Round(26f * uiScale);
+            Rect r = new Rect(guiX - w * 0.5f, guiY - h - 4f, w, h);
+            DrawRect(r, new Color(0.05f, 0.07f, 0.11f, 0.82f));
+            DrawBorder(r, new Color(1f, 0.84f, 0.20f, 0.80f), 1.5f);
+            DrawShadowLabel(r, $"JACKPOT (500) • {dist:F0}m", _waypointStyle, 1f, new Color(1f, 0.92f, 0.45f, 1f));
         }
     }
 }
