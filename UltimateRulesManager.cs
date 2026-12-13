@@ -284,7 +284,7 @@ namespace PuckUltimateFrisbeeMod
         public class ThrowMotionTracker
         {
             // Live-tunable effort multiplier (1.0 = realistic default, >1.0 = requires harder whip, <1.0 = easier)
-            public static float WhipEffortScale = 1.2f;
+            public static float WhipEffortScale = 0.90f;
 
             // Live-tunable swing-to-release direction influence (lateral side vector on release)
             public static float SwingSideInfluence = 0.90f;      // Higher = stronger pull along lateral swing
