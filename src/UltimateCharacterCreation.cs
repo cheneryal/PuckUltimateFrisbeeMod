@@ -159,6 +159,14 @@ namespace PuckUltimateFrisbeeMod
             SyncedAppearances.Clear();
         }
 
+        /// <summary>The end of frisbee, but not of the mod: the menu can still be opened outside a game.</summary>
+        public static void LeaveGame()
+        {
+            UnregisterNetwork();
+            SyncedAppearances.Clear();
+            if (UltimateCustomizationUI.Instance != null) UltimateCustomizationUI.Instance.Hide();
+        }
+
         public static void LoadLocalConfig()
         {
             try
@@ -469,6 +477,7 @@ namespace PuckUltimateFrisbeeMod
         // --- 3D PREVIEW BOOTH OBJECTS ---
         private GameObject _boothRoot;
         private Camera _previewCam;
+        private Light _previewKeyLight, _previewFillLight;
         private RenderTexture _previewRT;
         private GameObject _previewAvatar;
         private UltimatePlayerMarker _previewMarker;
@@ -538,8 +547,11 @@ namespace PuckUltimateFrisbeeMod
 
         private void Update()
         {
-            UltimateAppearanceManager.TickClientSyncCheck();
-            UltimateKeybindManager.TickBaseGameOverrideSync(null);
+            if (UltimateMode.Active)
+            {
+                UltimateAppearanceManager.TickClientSyncCheck();
+                UltimateKeybindManager.TickBaseGameOverrideSync(null);
+            }
 
             var kb = Keyboard.current;
             if (IsChatOpen()) return;
@@ -592,7 +604,7 @@ namespace PuckUltimateFrisbeeMod
                 if (UltimateKeybindManager.WasPressedThisFrame(UltimateBindAction.ToggleMenu))
                 {
                     if (_isVisible) Hide();
-                    else Show();
+                    else if (MayOpen) Show();
                 }
                 else if (_isVisible && kb != null && kb.escapeKey.wasPressedThisFrame)
                 {
@@ -618,6 +630,32 @@ namespace PuckUltimateFrisbeeMod
                     Vector3 lookTarget = _boothRoot.transform.position + new Vector3(0f, Mathf.Lerp(0.94f, 1.55f, _previewZoom), 0f);
                     _previewCam.transform.LookAt(lookTarget, Vector3.up);
                 }
+            }
+        }
+
+        /// <summary>Every frame, because Competitive Adjustments moves all the lamps there are when it resizes the hockey arena.</summary>
+        private void LateUpdate()
+        {
+            if (_isVisible && _previewKeyLight != null) SetUpPreviewLights();
+        }
+
+        private void SetUpPreviewLights()
+        {
+            _previewKeyLight.transform.localPosition = new Vector3(1.5f, 2.6f, -2.2f);
+            _previewKeyLight.range = 12f;
+            _previewKeyLight.intensity = 2.2f;
+            _previewFillLight.transform.localPosition = new Vector3(-1.8f, 1.5f, -1.5f);
+            _previewFillLight.range = 10f;
+            _previewFillLight.intensity = 1.1f;
+        }
+
+        /// <summary>Not in the middle of another game: its server doesn't know this menu, and the key may be somebody else's there.</summary>
+        private static bool MayOpen
+        {
+            get
+            {
+                NetworkManager nm = NetworkManager.Singleton;
+                return UltimateMode.Active || nm == null || !nm.IsListening;
             }
         }
 
@@ -689,24 +727,18 @@ namespace PuckUltimateFrisbeeMod
 
                 GameObject keyLightObj = new GameObject("PreviewKeyLight");
                 keyLightObj.transform.SetParent(_boothRoot.transform, false);
-                keyLightObj.transform.localPosition = new Vector3(1.5f, 2.6f, -2.2f);
-                keyLightObj.transform.LookAt(_boothRoot.transform.position + Vector3.up * 1.2f);
-                Light keyLight = keyLightObj.AddComponent<Light>();
-                keyLight.type = LightType.Point;
-                keyLight.range = 12f;
-                keyLight.intensity = 2.2f;
-                keyLight.color = new Color(1.0f, 0.98f, 0.94f);
-                keyLight.shadows = LightShadows.None;
+                _previewKeyLight = keyLightObj.AddComponent<Light>();
+                _previewKeyLight.type = LightType.Point;
+                _previewKeyLight.color = new Color(1.0f, 0.98f, 0.94f);
+                _previewKeyLight.shadows = LightShadows.None;
 
                 GameObject fillLightObj = new GameObject("PreviewFillLight");
                 fillLightObj.transform.SetParent(_boothRoot.transform, false);
-                fillLightObj.transform.localPosition = new Vector3(-1.8f, 1.5f, -1.5f);
-                Light fillLight = fillLightObj.AddComponent<Light>();
-                fillLight.type = LightType.Point;
-                fillLight.range = 10f;
-                fillLight.intensity = 1.1f;
-                fillLight.color = new Color(0.65f, 0.80f, 1.0f);
-                fillLight.shadows = LightShadows.None;
+                _previewFillLight = fillLightObj.AddComponent<Light>();
+                _previewFillLight.type = LightType.Point;
+                _previewFillLight.color = new Color(0.65f, 0.80f, 1.0f);
+                _previewFillLight.shadows = LightShadows.None;
+                SetUpPreviewLights();
 
                 _previewAvatar = Instantiate(UltimateAssetLoader.CustomPlayerPrefab, _boothRoot.transform);
                 _previewAvatar.name = "PreviewAthleteMannequin";

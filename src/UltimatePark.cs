@@ -57,7 +57,7 @@ namespace PuckUltimateFrisbeeMod
 
         public static void Dispose()
         {
-            if (_root != null) UnityEngine.Object.Destroy(_root);
+            if (_root != null) UnityEngine.Object.DestroyImmediate(_root);
             _root = null;
             _floors.Clear();
         }

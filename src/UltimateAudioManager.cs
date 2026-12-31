@@ -118,6 +118,13 @@ namespace PuckUltimateFrisbeeMod
             }
         }
 
+        /// <summary>The end of frisbee, but not of the mod: the sounds stay loaded for the next time.</summary>
+        public static void LeaveGame()
+        {
+            UnregisterNetwork();
+            StickAndPositioner_MuteAllStickAudio_Patch.Forget();
+        }
+
         /// <summary>
         /// Selects the exact throw_1..throw_5 sound matching the physical throw quality & velocity.
         /// </summary>
@@ -1100,11 +1107,12 @@ namespace PuckUltimateFrisbeeMod
             AudioSource src = _syncAudioSourceField?.GetValue(syncAudio) as AudioSource ?? syncAudio.GetComponent<AudioSource>();
             if (src != null)
             {
-                src.mute = true;
-                src.volume = 0f;
+                UltimateArena.Mute(src);
                 src.Stop();
             }
         }
+
+        internal static void Forget() => _mutedStickAudios.Clear();
 
         internal static bool ShouldMuteAudio(SynchronizedAudio syncAudio)
         {
@@ -1333,7 +1341,7 @@ namespace PuckUltimateFrisbeeMod
         {
             if (_instance != null)
             {
-                UnityEngine.Object.Destroy(_instance.gameObject);
+                UnityEngine.Object.DestroyImmediate(_instance.gameObject);
                 _instance = null;
             }
         }

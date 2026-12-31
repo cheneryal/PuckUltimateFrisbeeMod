@@ -322,9 +322,16 @@ namespace PuckUltimateFrisbeeMod
 
             if (_clientRuntimeObj != null)
             {
-                UnityEngine.Object.Destroy(_clientRuntimeObj);
+                UnityEngine.Object.DestroyImmediate(_clientRuntimeObj);
                 _clientRuntimeObj = null;
             }
+        }
+
+        /// <summary>Server: somebody has just come in from another game mode and knows nothing of the warm-up yet.</summary>
+        public static void RequestResync()
+        {
+            _nextRecordsResyncTime = 0f;
+            _nextColorResyncTime = 0f;
         }
 
         public static void ResetClientState()

@@ -161,11 +161,18 @@ namespace PuckUltimateFrisbeeMod
         public static void Dispose()
         {
             Application.quitting -= OnApplicationQuitting;
+            GiveBackBaseGame();
+            InvalidateControlCache();
+            _initialized = false;
+        }
+
+        /// <summary>The game's own keys, as the player has set them there. The mod looks for them again when it needs them.</summary>
+        public static void GiveBackBaseGame()
+        {
             RestoreAllBaseGameOverrides();
             _originalSnapshots.Clear();
             foreach (var list in _baseGameActions.Values) list.Clear();
-            InvalidateControlCache();
-            _initialized = false;
+            _forceRescan = true;
         }
 
         private static void OnApplicationQuitting()

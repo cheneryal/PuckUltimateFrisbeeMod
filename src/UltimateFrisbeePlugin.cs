@@ -19,7 +19,6 @@ namespace PuckUltimateFrisbeeMod
     public class UltimateFrisbeePlugin : IPuckPlugin
     {
         private static bool _isAlreadyEnabled = false;
-        private Harmony _harmony;
         public static readonly global::Logger ModLogger = new global::Logger("UltimateFrisbeeMod");
         public static string PluginDirectory;
 
@@ -60,32 +59,13 @@ namespace PuckUltimateFrisbeeMod
                 PluginDirectory = ResolvePluginDirectory(assemblyDir);
                 UltimateAssetLoader.LoadAssets(PluginDirectory);
                 UltimateAudioManager.Initialize(PluginDirectory);
-
-                _harmony = new Harmony("com.puckmod.ultimatefrisbee");
-                _harmony.PatchAll(Assembly.GetExecutingAssembly());
-
-                UltimateRulesManager.Initialize();
-                UltimateMatchReporter.Initialize();
-                UltimateWindManager.Initialize();
-                UltimateWarmupPlayground.Initialize();
-                UltimateSeedingWebhook.Initialize();
-                UltimateDiveMod.EnsureNetworkRegistered();
                 UltimateKeybindManager.Initialize(PluginDirectory);
                 UltimateAppearanceManager.Initialize(PluginDirectory);
-                UltimateChatReminders.Initialize();
 
-                Level existingLevel = UnityEngine.Object.FindFirstObjectByType<Level>();
-                if (existingLevel != null)
-                {
-                    Level_GrassStadiumSetup_Patch.Postfix(existingLevel);
-                }
-
-                Level_GrassStadiumSetup_Patch.MoveSpawnPositionsToGoalLines();
-
-                foreach (var sp in UnityEngine.Object.FindObjectsByType<StickPositioner>(FindObjectsSortMode.None))
-                {
-                    StickAndPositioner_MuteAllStickAudio_Patch.StickPositionerPostSpawnPostfix(sp);
-                }
+                // The game itself is still hockey. Frisbee starts and ends with its game mode, see UltimateMode.
+                UltimateArena.Initialize();
+                UltimateModeRunner.Create();
+                UltimateGameModes.Register();
 
                 _isAlreadyEnabled = true;
                 ModLogger.Info("Ultimate Frisbee Mod Enabled Successfully!");
@@ -94,6 +74,7 @@ namespace PuckUltimateFrisbeeMod
             catch (Exception ex)
             {
                 ModLogger.Error($"Failed to enable Ultimate Frisbee Mod: {ex}");
+                TearDown();
                 return false;
             }
         }
@@ -104,21 +85,7 @@ namespace PuckUltimateFrisbeeMod
             {
                 if (!_isAlreadyEnabled) return true;
                 _isAlreadyEnabled = false;
-                UltimateRulesManager.Dispose();
-                UltimateMatchReporter.Dispose();
-                UltimateWindManager.Dispose();
-                UltimateWarmupPlayground.Dispose();
-                UltimateSeedingWebhook.Dispose();
-                UltimateDiveMod.Dispose();
-                UltimateKeybindManager.Dispose();
-                UltimateAppearanceManager.Dispose();
-                UltimateAudioManager.UnregisterNetwork();
-                UltimateSocialGestureManager.Dispose();
-                UltimateChatReminders.Dispose();
-                UltimatePark.Dispose();
-                UltimateFarSync.Reset();
-                // Do NOT unload the AssetBundle here; unloading destroys runtime shaders on reconnect!
-                _harmony?.UnpatchSelf();
+                TearDown();
                 ModLogger.Info("Ultimate Frisbee Mod Disabled!");
                 return true;
             }
@@ -127,6 +94,17 @@ namespace PuckUltimateFrisbeeMod
                 ModLogger.Error($"Failed to disable Ultimate Frisbee Mod: {ex}");
                 return false;
             }
+        }
+
+        private static void TearDown()
+        {
+            UltimateGameModes.Unregister();
+            UltimateModeSync.LeaveSession();
+            UltimateAppearanceManager.Dispose();
+            UltimateKeybindManager.Dispose();
+            UltimateArena.Shutdown();
+            UltimateModeRunner.Remove();
+            // Do NOT unload the AssetBundle here; unloading destroys runtime shaders on reconnect!
         }
     }
 

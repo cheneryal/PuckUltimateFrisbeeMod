@@ -93,7 +93,7 @@ namespace PuckUltimateFrisbeeMod
         {
             if (_runnerObject != null)
             {
-                UnityEngine.Object.Destroy(_runnerObject);
+                UnityEngine.Object.DestroyImmediate(_runnerObject);
                 _runnerObject = null;
             }
 

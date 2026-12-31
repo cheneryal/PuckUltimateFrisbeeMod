@@ -225,8 +225,7 @@ namespace PuckUltimateFrisbeeMod
                 string nameLower = src.gameObject.name.ToLowerInvariant();
                 if (nameLower.Contains("skate") || nameLower.Contains("ice") || nameLower.Contains("slide") || nameLower.Contains("scrape") || nameLower.Contains("brake"))
                 {
-                    src.mute = true;
-                    src.volume = 0f;
+                    UltimateArena.Mute(src);
                 }
             }
         }
@@ -1358,6 +1357,10 @@ namespace PuckUltimateFrisbeeMod
             LastCrouchTime.Clear();
             LastSkyJumpTime.Clear();
             WasJumpingLastTick.Clear();
+            LastGroundedTime.Clear();
+            PlayerBody_DiveAutoClearAndDrag_Patch.PrevStamina.Clear();
+            PlayerBody_DiveAutoClearAndDrag_Patch.PostDiveStabilizeUntil.Clear();
+            PlayerBody_DiveAutoClearAndDrag_Patch.CachedSkates.Clear();
             PreDiveConstraints.Clear();
             InstantRecoverLockUntil.Clear();
             DefaultBodyConstraints.Clear();

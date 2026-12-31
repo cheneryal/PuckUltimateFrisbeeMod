@@ -66,7 +66,7 @@ namespace PuckUltimateFrisbeeMod
             }
             if (_clientRuntimeObj != null)
             {
-                UnityEngine.Object.Destroy(_clientRuntimeObj);
+                UnityEngine.Object.DestroyImmediate(_clientRuntimeObj);
                 _clientRuntimeObj = null;
             }
             UltimateBroadcastPopupManager.UnregisterNetwork();

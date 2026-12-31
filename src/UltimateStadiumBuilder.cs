@@ -27,9 +27,15 @@ namespace PuckUltimateFrisbeeMod
         private static int _cachedBarrierLayer = -1;
         private static PhysicsMaterial _cachedBarrierMaterial = null;
         private static PhysicsMaterial _cachedIceMaterial = null;
+        private static GameObject _field;
 
         [HarmonyPostfix]
-        public static void Postfix(Level __instance)
+        public static void Postfix(Level __instance) => Build(__instance, false);
+
+        /// <summary>The arena alone, once more: something else may have shown parts of it again, or changed its light.</summary>
+        public static void PutArenaAway(Level level) => Build(level, true);
+
+        private static void Build(Level __instance, bool onlyTheArena)
         {
             try
             {
@@ -43,23 +49,20 @@ namespace PuckUltimateFrisbeeMod
                 if (__instance == null) return;
 
                 // 1. Expand Level.Bounds so cameras/minimap/spectators know how far the field and the park around it go
-                __instance.Bounds = new Bounds(new Vector3(-10f, 0f, 0f), new Vector3(480f, 80f, 470f));
+                UltimateArena.SetBounds(__instance, new Bounds(new Vector3(-10f, 0f, 0f), new Vector3(480f, 80f, 470f)));
 
                 int iceLayer = LayerMask.NameToLayer("Ice");
                 if (iceLayer < 0) iceLayer = 0;
-                float iceSurfaceY = 0f;
-
-                Transform existingGrassRoot = __instance.transform.Find("UltimateGrassFieldRoot");
+                // Where the visible grass is. The ice lies 3 cm higher, but its collider only says so until it is switched off,
+                // so measuring it gave one height or the other, and a client could end up with another than the server.
+                const float groundSurfaceY = 0f;
 
                 // 2. Sweep ALL objects in the scene and disable ALL vanilla arena/rink colliders & renderers:
                 var allObjects = Resources.FindObjectsOfTypeAll<GameObject>();
                 foreach (var obj in allObjects)
                 {
                     if (obj == null || !obj.scene.IsValid()) continue;
-                    if (UltimatePark.Owns(obj.transform)) continue;
-
-                    if (existingGrassRoot != null && (obj.transform == existingGrassRoot || obj.transform.IsChildOf(existingGrassRoot)))
-                        continue;
+                    if (IsOurs(obj.transform.root.name)) continue;
 
                     if (obj.name.Contains("Ultimate") || obj.name.Contains("GrassTurf") || obj.name.Contains("GrassField"))
                         continue;
@@ -70,22 +73,20 @@ namespace PuckUltimateFrisbeeMod
 
                     string nameLower = obj.name.ToLowerInvariant();
 
-                    // A. Capture Ice layer, material, and surface height from vanilla Ice, then disable its small rink collider
+                    // A. Capture Ice layer and material from vanilla Ice, then disable its small rink collider
                     if (obj.name == "Ice" || obj.name == "Ice Bottom" || obj.name == "Ice Top" || obj.layer == iceLayer)
                     {
                         if (obj.layer != 0) iceLayer = obj.layer;
 
                         foreach (var rend in obj.GetComponentsInChildren<Renderer>(true))
-                            rend.enabled = false;
+                            UltimateArena.SwitchOff(rend);
 
                         foreach (var col in obj.GetComponentsInChildren<Collider>(true))
                         {
                             if (col.sharedMaterial != null && _cachedIceMaterial == null)
                                 _cachedIceMaterial = col.sharedMaterial;
-                            if (Mathf.Abs(col.bounds.max.y) < 5f)
-                                iceSurfaceY = col.bounds.max.y;
 
-                            col.enabled = false;
+                            UltimateArena.SwitchOff(col);
                         }
                         continue;
                     }
@@ -110,37 +111,43 @@ namespace PuckUltimateFrisbeeMod
                     //    StickRaycast boards at Z=+/-30m, offside/icing triggers, etc.) so NOTHING blocks the field lines!
                     foreach (var col in obj.GetComponentsInChildren<Collider>(true))
                     {
-                        if (existingGrassRoot != null && col.transform.IsChildOf(existingGrassRoot)) continue;
-                        col.enabled = false;
+                        UltimateArena.SwitchOff(col);
                     }
 
                     if (!IsCriticalObject(obj))
                     {
-                        DisableRenderersAndNonGroundColliders(obj, iceSurfaceY, existingGrassRoot);
+                        DisableRenderersAndNonGroundColliders(obj, groundSurfaceY);
                     }
                 }
 
                 // Disable & release all B1572 MeshDecals (e.g. Rink/Decals/Markings, Center Logo,
                 // Neutral Zone decals, Board/Banner ads) so neither vanilla rebuilds nor reskin mods
                 // toggling MeshRenderer.enabled can draw hockey lines over the grass field.
-                DisableVanillaMeshDecals(__instance, existingGrassRoot);
+                DisableVanillaMeshDecals(__instance);
 
                 int barrierLayer = ResolvePlayerBlockingLayer(iceLayer);
 
                 // Disable all indoor hockey rink reverb zones & filters for open outdoor acoustics
                 foreach (var rz in UnityEngine.Object.FindObjectsByType<AudioReverbZone>(FindObjectsInactive.Include, FindObjectsSortMode.None))
                 {
-                    rz.enabled = false;
+                    UltimateArena.SwitchOff(rz);
                 }
                 foreach (var rf in UnityEngine.Object.FindObjectsByType<AudioReverbFilter>(FindObjectsInactive.Include, FindObjectsSortMode.None))
                 {
-                    rf.enabled = false;
+                    UltimateArena.SwitchOff(rf);
+                }
+
+                if (onlyTheArena)
+                {
+                    if (!UltimateFrisbeePlugin.IsHeadlessServer) SetupOutdoorSunnyLighting(__instance.transform);
+                    MoveSpawnPositionsToGoalLines();
+                    return;
                 }
 
                 // 4. Rebuild our 350m x 350m Grass Ultimate Field, Fence Colliders & Painted Lines!
                 BuildGrassUltimateField(
                     __instance.transform,
-                    iceSurfaceY,
+                    groundSurfaceY,
                     iceLayer,
                     barrierLayer,
                     _cachedBarrierMaterial ?? _cachedIceMaterial,
@@ -159,6 +166,21 @@ namespace PuckUltimateFrisbeeMod
             {
                 UltimateFrisbeePlugin.ModLogger.Error($"Error building Grass Ultimate Field: {ex}");
             }
+        }
+
+        /// <summary>By the name of the outermost object: the field, the park, the menu's preview, and what warm-up puts on the field.</summary>
+        private static bool IsOurs(string rootName)
+        {
+            return rootName.Contains("Ultimate") || rootName.StartsWith("WarmupDisc", StringComparison.Ordinal) || rootName.StartsWith("WarmupJackpot", StringComparison.Ordinal);
+        }
+
+        /// <summary>The end of the field. The park and the hockey arena are not a part of it.</summary>
+        public static void RemoveField(Level level)
+        {
+            if (_field != null) UnityEngine.Object.DestroyImmediate(_field);
+            Transform sun = level.transform.Find("UltimateOutdoorSun");
+            if (sun != null) UnityEngine.Object.DestroyImmediate(sun.gameObject);
+            VisualGroundSurfaceY = 0f;
         }
 
         private static int ResolvePlayerBlockingLayer(int fallbackIceLayer)
@@ -200,14 +222,14 @@ namespace PuckUltimateFrisbeeMod
         public static void MoveSpawnPositionsToGoalLines()
         {
             PlayerPosition[] allPositions = UnityEngine.Object.FindObjectsByType<PlayerPosition>(FindObjectsSortMode.None);
-            UIPositionSelect uiPosSelect = UnityEngine.Object.FindFirstObjectByType<UIPositionSelect>();
 
             var bluePositions = new List<PlayerPosition>();
             var redPositions = new List<PlayerPosition>();
 
             foreach (PlayerPosition pp in allPositions)
             {
-                if (pp == null) continue;
+                // Only the arena's own. Another game mode may have added some, which are gone at the end of the frame.
+                if (pp == null || pp.GetComponent<NetworkObject>() == null) continue;
 
                 string fullName = (pp.transform.parent != null ? pp.transform.parent.name + "_" : "") + pp.name;
                 string lower = fullName.ToLowerInvariant();
@@ -222,12 +244,14 @@ namespace PuckUltimateFrisbeeMod
             // Sort each team's positions into a consistent 1..6 order
             int GetSortOrder(PlayerPosition p)
             {
-                string mapped = MapHockeyPositionNameToNumber(p.Name, 99);
+                string mapped = MapHockeyPositionNameToNumber(UltimateArena.HockeyNameOf(p), 99);
                 return int.TryParse(mapped, out int num) ? num : 99;
             }
 
             bluePositions.Sort((a, b) => GetSortOrder(a).CompareTo(GetSortOrder(b)));
             redPositions.Sort((a, b) => GetSortOrder(a).CompareTo(GetSortOrder(b)));
+
+            bool changed = false;
 
             void SetupTeamLineup(List<PlayerPosition> teamList, bool isBlue)
             {
@@ -237,15 +261,17 @@ namespace PuckUltimateFrisbeeMod
                     PlayerPosition pp = teamList[i];
                     int slotNumber = (i % 6) + 1; // 1, 2, 3, 4, 5, 6
 
-                    // 1. Rename position to 1..6 and force role to Attacker (Skater)
-                    pp.Name = slotNumber.ToString();
-                    pp.Role = PlayerRole.Attacker;
-
-                    // 2. Line them up left-to-right from the camera's perspective
+                    // Line them up left-to-right from the camera's perspective
                     float xOffset = ((i % 6) - 2.5f) * 4.0f;
                     if (isBlue) xOffset = -xOffset; // Blue camera looks toward -Z, so +X is on the left of the screen
+                    Vector3 place = new Vector3(xOffset, 0.1f, teamZ);
+                    if (pp.Name == slotNumber.ToString() && pp.Role == PlayerRole.Attacker && (pp.transform.position - place).sqrMagnitude < 0.0001f) continue;
 
-                    pp.transform.position = new Vector3(xOffset, 0.1f, teamZ);
+                    // Rename position to 1..6 and force role to Attacker (Skater)
+                    changed = true;
+                    pp.Name = slotNumber.ToString();
+                    pp.Role = PlayerRole.Attacker;
+                    pp.transform.position = place;
                     pp.transform.rotation = Quaternion.LookRotation(new Vector3(0f, 0f, isBlue ? -1f : 1f), Vector3.up);
                 }
             }
@@ -254,41 +280,31 @@ namespace PuckUltimateFrisbeeMod
             SetupTeamLineup(redPositions, false);
 
             // Refresh UIPositionSelect labels if active
-            if (uiPosSelect != null)
-            {
-                AccessTools.Method(typeof(UIView), "MarkDirty")?.Invoke(uiPosSelect, null);
-            }
+            if (changed) UltimateArena.RefreshPositionPicker();
         }
 
-        private static void DisableRenderersAndNonGroundColliders(GameObject root, float groundY, Transform protectedGrassRoot)
+        private static void DisableRenderersAndNonGroundColliders(GameObject root, float groundY)
         {
-            if (protectedGrassRoot != null && (root.transform == protectedGrassRoot || root.transform.IsChildOf(protectedGrassRoot)))
-                return;
-
             foreach (var cloth in root.GetComponentsInChildren<Cloth>(true))
-                cloth.enabled = false;
+                UltimateArena.SwitchOff(cloth);
 
             foreach (var rend in root.GetComponentsInChildren<Renderer>(true))
             {
-                if (protectedGrassRoot != null && rend.transform.IsChildOf(protectedGrassRoot))
-                    continue;
                 if (!rend.gameObject.name.Contains("Ultimate") && !rend.gameObject.name.Contains("GrassTurf"))
-                    rend.enabled = false;
+                    UltimateArena.SwitchOff(rend);
             }
 
             foreach (var col in root.GetComponentsInChildren<Collider>(true))
             {
-                if (protectedGrassRoot != null && col.transform.IsChildOf(protectedGrassRoot))
-                    continue;
                 if (col.gameObject.name.Contains("GrassTurf"))
                     continue;
 
                 // Disable all vanilla rink/arena colliders so nothing invisible blocks the grass field!
-                col.enabled = false;
+                UltimateArena.SwitchOff(col);
             }
         }
 
-        private static void DisableVanillaMeshDecals(Level level, Transform protectedGrassRoot)
+        private static void DisableVanillaMeshDecals(Level level)
         {
             if (level == null) return;
 
@@ -296,20 +312,16 @@ namespace PuckUltimateFrisbeeMod
             {
                 if (decal == null) continue;
                 if (decal.gameObject.scene != level.gameObject.scene) continue;
-                if (protectedGrassRoot != null && (decal.transform == protectedGrassRoot || decal.transform.IsChildOf(protectedGrassRoot)))
-                    continue;
                 if (decal.GetComponentInParent<Player>() != null || decal.GetComponentInParent<PlayerBody>() != null) continue;
                 if (decal.GetComponentInParent<Puck>() != null || decal.GetComponentInParent<Stick>() != null) continue;
 
                 // Disabling MeshDecal triggers OnDisable() -> Release(), clearing meshFilter.sharedMesh
                 // and freeing the generated decal mesh/RenderTexture.
-                decal.enabled = false;
-
-                var mr = decal.GetComponent<MeshRenderer>();
-                if (mr != null) mr.enabled = false;
+                UltimateArena.SwitchOff(decal);
+                UltimateArena.SwitchOff(decal.GetComponent<MeshRenderer>());
 
                 if (decal.gameObject != level.gameObject)
-                    decal.gameObject.SetActive(false);
+                    UltimateArena.PutAway(decal.gameObject);
             }
         }
 
@@ -330,8 +342,7 @@ namespace PuckUltimateFrisbeeMod
             // 1. Force all cameras in the scene to render up to 5,000m away!
             ExtendAllCamerasDrawDistance();
 
-            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-            RenderSettings.ambientLight = new Color(0.68f, 0.72f, 0.75f);
+            UltimateArena.SetAmbientLight(new Color(0.68f, 0.72f, 0.75f));
 
             if (levelRoot.Find("UltimateOutdoorSun") == null)
             {
@@ -352,42 +363,29 @@ namespace PuckUltimateFrisbeeMod
         {
             if (UltimateFrisbeePlugin.IsHeadlessServer) return;
 
-            // Prevent LODs (Level of Detail groups) from popping out early
-            QualitySettings.lodBias = 5.0f;
-
-            // Disable indoor distance fog if the base game has it enabled
-            RenderSettings.fog = false;
-
-            // An array of 32 zeros tells Unity to NOT cull any layer earlier than farClipPlane
-            float[] emptyCullDistances = new float[32];
+            // Prevent LODs (Level of Detail groups) from popping out early,
+            // and disable indoor distance fog if the base game has it enabled
+            UltimateArena.SeeFar(5.0f);
 
             foreach (Camera cam in Camera.allCameras)
             {
-                ApplyCameraLongDistanceSettings(cam, emptyCullDistances);
+                ApplyCameraLongDistanceSettings(cam);
             }
 
             foreach (Camera cam in UnityEngine.Object.FindObjectsByType<Camera>(FindObjectsInactive.Include, FindObjectsSortMode.None))
             {
-                ApplyCameraLongDistanceSettings(cam, emptyCullDistances);
+                ApplyCameraLongDistanceSettings(cam);
             }
         }
 
-        public static void ApplyCameraLongDistanceSettings(Camera cam, float[] emptyCullDistances = null)
+        public static void ApplyCameraLongDistanceSettings(Camera cam)
         {
             if (cam == null || cam.name == "PreviewCamera") return;
 
             // 1. Extend Far Clip Plane to 20,000 meters so distant mountains never get cut off
-            if (cam.farClipPlane < 20000f)
-            {
-                cam.farClipPlane = 20000f;
-            }
-
             // 2. Disable indoor arena Occlusion Culling (which hides meshes outside the hockey rink box)
-            cam.useOcclusionCulling = false;
-
             // 3. Clear any per-layer distance limits
-            if (emptyCullDistances == null) emptyCullDistances = new float[32];
-            cam.layerCullDistances = emptyCullDistances;
+            UltimateArena.SeeFar(cam, 20000f);
         }
 
         private static bool IsFenceTransform(Transform t)
@@ -502,14 +500,13 @@ namespace PuckUltimateFrisbeeMod
             PhysicsMaterial iceMat)
         {
             // Destroy any old UltimateGrassFieldRoot so changes to lines/colliders are always freshly built!
-            Transform existing = levelRoot.Find("UltimateGrassFieldRoot");
-            if (existing != null)
-            {
-                UnityEngine.Object.DestroyImmediate(existing.gameObject);
-            }
+            if (_field != null) UnityEngine.Object.DestroyImmediate(_field);
 
-            GameObject fieldRoot = new GameObject("UltimateGrassFieldRoot");
-            fieldRoot.transform.SetParent(levelRoot, false);
+            // Next to the level, not a part of it: Competitive Adjustments can make that larger or smaller,
+            // but the lines and the fence have to stay where the rules have them.
+            GameObject fieldRoot = _field = new GameObject("UltimateGrassFieldRoot");
+            if (_field.scene != levelRoot.gameObject.scene)
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(_field, levelRoot.gameObject.scene);
 
             float visualGrassTopY = groundSurfaceY;
 
@@ -756,16 +753,11 @@ namespace PuckUltimateFrisbeeMod
             Level parentLevel = __instance.GetComponentInParent<Level>();
             if (parentLevel == null) return true;
 
-            Transform grassRoot = parentLevel.transform.Find("UltimateGrassFieldRoot");
-            if (grassRoot != null && (__instance.transform == grassRoot || __instance.transform.IsChildOf(grassRoot)))
-                return true;
-
             if (__instance.GetComponentInParent<Player>() != null || __instance.GetComponentInParent<PlayerBody>() != null) return true;
             if (__instance.GetComponentInParent<Puck>() != null || __instance.GetComponentInParent<Stick>() != null) return true;
 
             _releaseMethod?.Invoke(__instance, null);
-            var mr = __instance.GetComponent<MeshRenderer>();
-            if (mr != null) mr.enabled = false;
+            UltimateArena.SwitchOff(__instance.GetComponent<MeshRenderer>());
             return false;
         }
     }

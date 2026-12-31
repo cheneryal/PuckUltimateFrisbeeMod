@@ -1017,6 +1017,12 @@ namespace PuckUltimateFrisbeeMod
             ResetPlayState();
             UltimateNetworkSync.Unregister();
             WindupTrackers.Clear();
+            // The next game may be another kind of mode, with a ScoreGoal of its own
+            ActiveGameModeInstance = null;
+            _scoreGoalMethod = null;
+            LastObservedPhase = GamePhase.None;
+            PullingTeam = PlayerTeam.Blue;
+            IsPullPlay = false;
         }
 
         public static void ResetPlayState()
@@ -3837,6 +3843,7 @@ namespace PuckUltimateFrisbeeMod
         public static void ForcePositionAttackerAwake(PlayerPosition __instance)
         {
             if (__instance == null) return;
+            UltimateArena.Note(__instance);
             __instance.Role = PlayerRole.Attacker;
             __instance.Name = Level_GrassStadiumSetup_Patch.MapHockeyPositionNameToNumber(__instance.Name, 0);
         }
@@ -3846,6 +3853,7 @@ namespace PuckUltimateFrisbeeMod
         public static void ForcePositionAttackerOnPostSpawn(PlayerPosition __instance)
         {
             if (__instance == null) return;
+            UltimateArena.Note(__instance);
             __instance.Role = PlayerRole.Attacker;
             __instance.Name = Level_GrassStadiumSetup_Patch.MapHockeyPositionNameToNumber(__instance.Name, 0);
         }
@@ -3855,6 +3863,7 @@ namespace PuckUltimateFrisbeeMod
         public static void EnsurePositionNumberBeforeUpdate(PlayerPosition playerPosition)
         {
             if (playerPosition == null) return;
+            UltimateArena.Note(playerPosition);
             playerPosition.Role = PlayerRole.Attacker;
             playerPosition.Name = Level_GrassStadiumSetup_Patch.MapHockeyPositionNameToNumber(playerPosition.Name, 0);
         }
