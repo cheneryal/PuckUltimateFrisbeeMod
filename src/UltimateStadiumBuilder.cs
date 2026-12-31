@@ -42,8 +42,8 @@ namespace PuckUltimateFrisbeeMod
 
                 if (__instance == null) return;
 
-                // 1. Expand Level.Bounds so cameras/minimap/spectators know the field is 350x350m
-                __instance.Bounds = new Bounds(Vector3.zero, new Vector3(350f, 50f, 350f));
+                // 1. Expand Level.Bounds so cameras/minimap/spectators know how far the field and the park around it go
+                __instance.Bounds = new Bounds(new Vector3(-10f, 0f, 0f), new Vector3(480f, 80f, 470f));
 
                 int iceLayer = LayerMask.NameToLayer("Ice");
                 if (iceLayer < 0) iceLayer = 0;
@@ -56,6 +56,7 @@ namespace PuckUltimateFrisbeeMod
                 foreach (var obj in allObjects)
                 {
                     if (obj == null || !obj.scene.IsValid()) continue;
+                    if (UltimatePark.Owns(obj.transform)) continue;
 
                     if (existingGrassRoot != null && (obj.transform == existingGrassRoot || obj.transform.IsChildOf(existingGrassRoot)))
                         continue;
@@ -149,6 +150,9 @@ namespace PuckUltimateFrisbeeMod
                 {
                     SetupOutdoorSunnyLighting(__instance.transform);
                 }
+
+                // The disc golf park around the stadium: built once per level, untouched by later rebuilds of the field
+                UltimatePark.Build(__instance, iceLayer, _cachedIceMaterial, _cachedBarrierMaterial ?? _cachedIceMaterial);
                 MoveSpawnPositionsToGoalLines();
             }
             catch (Exception ex)
@@ -463,6 +467,7 @@ namespace PuckUltimateFrisbeeMod
         public static void IgnoreFenceCollisionsForDisc(Puck disc)
         {
             if (disc == null) return;
+            UltimatePark.IgnoreFloorsFor(disc);
 
             Collider[] discCols = disc.GetComponentsInChildren<Collider>(true);
             if (discCols == null || discCols.Length == 0) return;

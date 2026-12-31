@@ -915,7 +915,7 @@ namespace PuckUltimateFrisbeeMod
                     discRot = handGripRot * Quaternion.Euler(UltimateVisualTuning.HeldDiscPitchOffset);
                 }
 
-                float minY = GetMinimumCenterHeightForRotation(discRot);
+                float minY = UltimatePark.LowestDiscCenter(discPos, discRot);
                 if (discPos.y < minY) discPos.y = minY;
             }
 
@@ -1072,8 +1072,9 @@ namespace PuckUltimateFrisbeeMod
                 _lastFrameWorldPos = Disc.transform.position;
                 _smoothedWorldSpeed = Mathf.Lerp(_smoothedWorldSpeed, instantSpeed, Mathf.Clamp01(dt * 12f));
 
-                float minY = GetMinimumCenterHeightForRotation(Disc.transform.rotation);
-                bool isAirborne = !isHeld && (Disc.transform.position.y > minY + 0.03f);
+                float minY = UltimatePark.LowestDiscCenter(Disc.transform.position, Disc.transform.rotation);
+                // Lying in a basket or on a rock is not flying
+                bool isAirborne = !isHeld && (Disc.transform.position.y > minY + 0.03f) && _smoothedWorldSpeed > 0.25f;
 
                 if (!isHeld && (isAirborne || _smoothedWorldSpeed > 0.25f))
                 {
@@ -1111,6 +1112,8 @@ namespace PuckUltimateFrisbeeMod
                 {
                     _visualSpinAngle = 0f;
                     _smoothedWorldSpeed = 0f;
+                    _visualWobble = 0f;
+                    _wasHeldLastFrame = true;
                 }
 
                 EnsureCustomDiscVisual();
@@ -1322,8 +1325,8 @@ namespace PuckUltimateFrisbeeMod
             }
             if (!shouldShow) return;
 
-            float groundY = Level_GrassStadiumSetup_Patch.VisualGroundSurfaceY;
             Vector3 discPos = Disc.transform.position;
+            float groundY = UltimatePark.SurfaceUnder(discPos, out Vector3 slope);
             float height = Mathf.Max(0f, discPos.y - groundY);
 
             // Sit 1.6cm above the grass (above painted lines, below resting discs)
@@ -1338,7 +1341,7 @@ namespace PuckUltimateFrisbeeMod
                 : Disc.transform.eulerAngles.y;
 
             // Mesh already lies flat in XZ facing +Y
-            _groundShadowObj.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+            _groundShadowObj.transform.rotation = Quaternion.FromToRotation(Vector3.up, slope) * Quaternion.Euler(0f, yaw, 0f);
 
             // Widens and softens gently with altitude while staying clearly readable on high throws
             float heightT = Mathf.Clamp01(height / 16f);
@@ -1384,6 +1387,9 @@ namespace PuckUltimateFrisbeeMod
                     __instance.StickCollider.enabled = false;
                 }
 
+                // Let the Frisbee fly freely through/over the sideline fences for Outside-In (OI) curves!
+                Level_GrassStadiumSetup_Patch.IgnoreFenceCollisionsForDisc(__instance);
+
                 if (__instance.IceCollider != null)
                 {
                     foreach (var p in PlayerRegistry.GetPlayers(true))
@@ -1393,8 +1399,6 @@ namespace PuckUltimateFrisbeeMod
                             foreach (var bodyCol in p.PlayerBody.GetComponentsInChildren<Collider>(true))
                             {
                                 Physics.IgnoreCollision(__instance.IceCollider, bodyCol, true);
-                                // Let the Frisbee fly freely through/over the sideline fences for Outside-In (OI) curves!
-                                Level_GrassStadiumSetup_Patch.IgnoreFenceCollisionsForDisc(__instance);
                             }
                         }
                     }

@@ -30,7 +30,10 @@ namespace PuckUltimateFrisbeeMod
         // --- Warmup Helpers ---
         RecallDisc = 11,
         AutoPass = 12,
-        ToggleDiscGolf = 13
+        ToggleDiscGolf = 13,
+        GolfScorecard = 14,
+        ToggleJackpot = 15,
+        CyclePassMode = 16
     }
 
     [Serializable]
@@ -69,6 +72,9 @@ namespace PuckUltimateFrisbeeMod
             if (string.IsNullOrWhiteSpace(RecallDisc))     RecallDisc     = def.RecallDisc;
             if (string.IsNullOrWhiteSpace(AutoPass))       AutoPass       = def.AutoPass;
             if (string.IsNullOrWhiteSpace(ToggleDiscGolf)) ToggleDiscGolf = def.ToggleDiscGolf;
+            if (string.IsNullOrWhiteSpace(GolfScorecard))  GolfScorecard  = def.GolfScorecard;
+            if (string.IsNullOrWhiteSpace(ToggleJackpot))  ToggleJackpot  = def.ToggleJackpot;
+            if (string.IsNullOrWhiteSpace(CyclePassMode))  CyclePassMode  = def.CyclePassMode;
 
             if (DiscTrack == null) DiscTrack = "";
             if (Jump      == null) Jump      = "";
@@ -79,6 +85,9 @@ namespace PuckUltimateFrisbeeMod
         public string RecallDisc     = "<Keyboard>/r";
         public string AutoPass       = "<Keyboard>/g";
         public string ToggleDiscGolf = "<Keyboard>/h";
+        public string GolfScorecard  = "<Keyboard>/c";
+        public string ToggleJackpot  = "<Keyboard>/j";
+        public string CyclePassMode  = "<Keyboard>/b"; // V is the game's push-to-talk
     }
 
     public static class UltimateKeybindManager
@@ -99,7 +108,7 @@ namespace PuckUltimateFrisbeeMod
         private static bool _initialized;
 
         // Cached zero-allocation ButtonControls for direct polling
-        private static readonly ButtonControl[] _cachedControls = new ButtonControl[14];
+        private static readonly ButtonControl[] _cachedControls = new ButtonControl[17];
         private static Keyboard _cachedKeyboardDevice;
         private static Mouse _cachedMouseDevice;
 
@@ -224,6 +233,9 @@ namespace PuckUltimateFrisbeeMod
                 case UltimateBindAction.RecallDisc:     return Config.RecallDisc;
                 case UltimateBindAction.AutoPass:       return Config.AutoPass;
                 case UltimateBindAction.ToggleDiscGolf: return Config.ToggleDiscGolf;
+                case UltimateBindAction.GolfScorecard:  return Config.GolfScorecard;
+                case UltimateBindAction.ToggleJackpot:  return Config.ToggleJackpot;
+                case UltimateBindAction.CyclePassMode:  return Config.CyclePassMode;
                 default: return "";
             }
         }
@@ -264,6 +276,9 @@ namespace PuckUltimateFrisbeeMod
                 case UltimateBindAction.RecallDisc:     Config.RecallDisc     = clean; break;
                 case UltimateBindAction.AutoPass:       Config.AutoPass       = clean; break;
                 case UltimateBindAction.ToggleDiscGolf: Config.ToggleDiscGolf = clean; break;
+                case UltimateBindAction.GolfScorecard:  Config.GolfScorecard  = clean; break;
+                case UltimateBindAction.ToggleJackpot:  Config.ToggleJackpot  = clean; break;
+                case UltimateBindAction.CyclePassMode:  Config.CyclePassMode  = clean; break;
             }
 
             InvalidateControlCache();

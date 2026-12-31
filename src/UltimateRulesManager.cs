@@ -161,6 +161,16 @@ namespace PuckUltimateFrisbeeMod
             public int WarmupRallyStreak = 0;
             public bool IsJackpotDisc = false;
             public bool WasJackpotDouble = false;
+
+            // Disc golf in the park (UltimateGolfPhysics)
+            public bool GolfTracked = false;
+            public Vector3 GolfFrom = Vector3.zero;
+            public Vector3 GolfDry = Vector3.zero;      // the last playable ground it flew over
+            public bool GolfDropping = false;
+            public int GolfTree = -1;
+            public uint GolfLuck = 1;
+            public float GolfSlowFor = 0f;
+            public float GolfFieldDrag = 0f;            // the drag it has on the field
         }
 
         public static readonly Dictionary<Puck, DiscFlightState> DiscStates = new Dictionary<Puck, DiscFlightState>();
@@ -954,9 +964,36 @@ namespace PuckUltimateFrisbeeMod
             }
         }
 
+        private static readonly FieldInfo StickShaftPidField = AccessTools.Field(typeof(Stick), "shaftHandlePIDController");
+        private static readonly FieldInfo StickBladePidField = AccessTools.Field(typeof(Stick), "bladeHandlePIDController");
+
+        /// <summary>The stick hangs behind the body on a spring and pushes back on it. Left behind by a long
+        /// teleport it comes flying after its player, turns them away and can spin them for good.</summary>
+        private static void BringStickAlong(Stick stick, Vector3 fromPos, Quaternion fromRot, Vector3 toPos, Quaternion toRot)
+        {
+            if (stick == null || stick.Rigidbody == null) return;
+            Quaternion turn = toRot * Quaternion.Inverse(fromRot);
+            Vector3 offset = stick.transform.position - fromPos;
+            if (offset.sqrMagnitude > 16f) offset = Vector3.up; // it was already on its way somewhere
+            Vector3 pos = toPos + turn * offset;
+            Quaternion rot = turn * stick.transform.rotation;
+            stick.transform.SetPositionAndRotation(pos, rot);
+            stick.Rigidbody.position = pos;
+            stick.Rigidbody.rotation = rot;
+            if (!stick.Rigidbody.isKinematic)
+            {
+                stick.Rigidbody.linearVelocity = Vector3.zero;
+                stick.Rigidbody.angularVelocity = Vector3.zero;
+            }
+            // Otherwise the springs take the jump for speed
+            (StickShaftPidField?.GetValue(stick) as Vector3PIDController)?.Reset();
+            (StickBladePidField?.GetValue(stick) as Vector3PIDController)?.Reset();
+        }
+
         public static void TeleportPlayerBody(PlayerBody body, Vector3 position, Quaternion rotation)
         {
             if (body == null) return;
+            if (body.Player != null) BringStickAlong(body.Player.Stick, body.transform.position, body.transform.rotation, position, rotation);
             body.transform.SetPositionAndRotation(position, rotation);
             if (body.Rigidbody != null)
             {
@@ -2135,10 +2172,21 @@ namespace PuckUltimateFrisbeeMod
                     }
                 }
 
+                // A disc on one of the park's courses flies by the park's rules: trees, slopes and water
+                if (isWarmup && UltimateGolfPhysics.Tick(__instance, ds, rb))
+                {
+                    if (UltimateRulesManager.IsDiscInFlight && !UltimateRulesManager.IsDiscTumblingOnGround && !ds.GolfDropping)
+                    {
+                        ApplyFrisbeeAerodynamics(__instance, rb);
+                    }
+                    return;
+                }
+
                 // -----------------------------------------------------------------
                 // D. RIM GROUND COLLISION, TUMBLING, OOB PULLS & TURNOVER CHECK
                 // -----------------------------------------------------------------
-                float minCenterY = ClientDiscFollower.GetMinimumCenterHeightForRotation(__instance.transform.rotation);
+                float minCenterY = ClientDiscFollower.GetMinimumCenterHeightForRotation(__instance.transform.rotation)
+                                 + UltimatePark.FloorUnder(discPos);
                 bool rimTouchingGround = (discPos.y <= minCenterY + 0.025f);
 
                 if (rimTouchingGround)
@@ -2221,7 +2269,9 @@ namespace PuckUltimateFrisbeeMod
 
                         if (isWarmup)
                         {
-                            FlattenAndFreezeDiscOnGround(__instance, rb, GetWarmupSidelineReturnSpot(discPos));
+                            Vector3 sidelineSpot = GetWarmupSidelineReturnSpot(discPos);
+                            FlattenAndFreezeDiscOnGround(__instance, rb, sidelineSpot);
+                            UltimateWarmupPlayground.OnServerWarmupDiscRested(__instance, ds, sidelineSpot);
                             return;
                         }
 
@@ -2258,6 +2308,7 @@ namespace PuckUltimateFrisbeeMod
                             : GetLegalFieldSpotAfterTurnover(finalPos);
 
                         FlattenAndFreezeDiscOnGround(__instance, rb, restSpot);
+                        if (isWarmup) UltimateWarmupPlayground.OnServerWarmupDiscRested(__instance, ds, restSpot);
                         return;
                     }
                 }
@@ -2738,6 +2789,7 @@ namespace PuckUltimateFrisbeeMod
             if (newPhase == GamePhase.Warmup)
             {
                 UltimateRulesManager.ResetPlayState();
+                UltimateRulesManager.IsPullPlay = false; // left on when a match ended before its pull
                 foreach (var p in PlayerRegistry.GetPlayers(false))
                 {
                     if (p != null && p.IsCharacterSpawned && p.PlayerBody != null)
@@ -3027,9 +3079,10 @@ namespace PuckUltimateFrisbeeMod
             return new Vector3(legalX, UltimateVisualTuning.DiscHalfThickness + 0.01f, legalZ);
         }
 
-        private static void FlattenAndFreezeDiscOnGround(Puck disc, Rigidbody rb, Vector3 groundSpot, bool resetPreStallTimer = false)
+        internal static void FlattenAndFreezeDiscOnGround(Puck disc, Rigidbody rb, Vector3 groundSpot, bool resetPreStallTimer = false)
         {
             groundSpot.y = Mathf.Max(groundSpot.y, UltimateVisualTuning.DiscHalfThickness + 0.01f);
+            Vector3 groundUp = UltimatePark.SlopeUnder(groundSpot);
 
             UltimateRulesManager.IsDiscForceGrounded = true;
             UltimateRulesManager.ForcedGroundSpot = groundSpot;
@@ -3041,11 +3094,11 @@ namespace PuckUltimateFrisbeeMod
                 rb.isKinematic &&
                 rb.constraints == RigidbodyConstraints.FreezeAll &&
                 (disc.transform.position - groundSpot).sqrMagnitude < 0.0004f &&
-                Vector3.Dot(disc.transform.up, Vector3.up) > 0.999f;
+                Vector3.Dot(disc.transform.up, groundUp) > 0.999f;
 
             if (!alreadyFrozenAtSpot)
             {
-                Quaternion flatRot = Quaternion.Euler(0f, disc.transform.eulerAngles.y, 0f);
+                Quaternion flatRot = Quaternion.FromToRotation(Vector3.up, groundUp) * Quaternion.Euler(0f, disc.transform.eulerAngles.y, 0f);
                 if (!rb.isKinematic)
                 {
                     rb.linearVelocity = Vector3.zero;
@@ -3141,7 +3194,7 @@ namespace PuckUltimateFrisbeeMod
             Quaternion launchRot = aimYawRot * Quaternion.Euler(-discHorizonPitchDeg, 0f, initialRollDeg);
 
             Vector3 launchPos = disc.transform.position;
-            float minSafeY = ClientDiscFollower.GetMinimumCenterHeightForRotation(launchRot) + 0.15f;
+            float minSafeY = ClientDiscFollower.GetMinimumCenterHeightForRotation(launchRot) + 0.15f + UltimatePark.FloorUnder(launchPos);
             if (launchPos.y < minSafeY) launchPos.y = minSafeY;
 
             disc.transform.SetPositionAndRotation(launchPos, launchRot);
@@ -3718,6 +3771,7 @@ namespace PuckUltimateFrisbeeMod
             if (phase == GamePhase.Warmup)
             {
                 UltimateRulesManager.ResetPlayState();
+                UltimateRulesManager.IsPullPlay = false;
 
                 foreach (var p in PlayerRegistry.GetPlayers(false))
                 {

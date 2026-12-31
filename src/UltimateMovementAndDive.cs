@@ -101,7 +101,7 @@ namespace PuckUltimateFrisbeeMod
             if (instantSpeed > 25f) instantSpeed = 0f;
             _smoothedSpeed = Mathf.Lerp(_smoothedSpeed, instantSpeed, Mathf.Clamp01(dt * 12f));
 
-            bool isGrounded = currentPos.y < 0.65f;
+            bool isGrounded = currentPos.y - UltimatePark.FloorUnder(currentPos) < 0.65f;
             bool isFrozenHolder = Body.Player != null &&
                                   UltimateNetworkSync.IsPlayerHoldingAnyDisc(Body.Player.OwnerClientId);
 
@@ -2100,7 +2100,7 @@ namespace PuckUltimateFrisbeeMod
             {
                 float glideElapsed = Time.time - glideStartTime;
                 float glideHorizSpeed = new Vector2(rb.linearVelocity.x, rb.linearVelocity.z).magnitude;
-                bool onTurf = __instance.IsGrounded || rb.position.y <= 0.40f;
+                bool onTurf = __instance.IsGrounded || rb.position.y - UltimatePark.FloorUnder(rb.position) <= 0.40f;
 
                 // Keep layout glide clean without wild tumbling
                 Vector3 av = rb.angularVelocity;
@@ -2143,7 +2143,7 @@ namespace PuckUltimateFrisbeeMod
                         __instance.transform.rotation = rot;
 
                         // Gently clear ground height while rotating upright without touching X/Z momentum
-                        float minY = Mathf.Lerp(standState.StartY, 0.25f, easedStandT);
+                        float minY = Mathf.Lerp(standState.StartY, UltimatePark.FloorUnder(rb.position) + 0.25f, easedStandT);
                         if (rb.position.y < minY)
                         {
                             Vector3 pos = new Vector3(rb.position.x, minY, rb.position.z);

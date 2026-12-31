@@ -30,10 +30,18 @@ namespace PuckUltimateFrisbeeMod
         HighFive = 12,      // highfive.wav / highfive_1..6.wav: crisp two-hand high five clap
         PlayerPat = 13,     // pat.wav / pat_1..6.wav: friendly shoulder/back/head pat
         ButtPat = 14,       // buttpat.wav / buttpat_1..6.wav: cheeky athletic butt slap
+        Chains = 15,        // disc golf: from here on see UltimateParkSounds
+        TrunkHit = 16,
+        StoneHit = 17,
+        MetalHit = 18,
+        Leaves = 19,
+        Splash = 20,
+        Gun = 21,
+        Bird = 22,
         BlockTip = Block    // Backward-compatible alias
     }
 
-    public static class UltimateAudioManager
+    public static partial class UltimateAudioManager
     {
         public const string SoundMessageName = "ULTIMATE/Sfx";
         private static CustomMessagingManager _registeredSfxCmm = null;
@@ -78,6 +86,12 @@ namespace PuckUltimateFrisbeeMod
 
             foreach (UltimateSoundType type in Enum.GetValues(typeof(UltimateSoundType)))
             {
+                // Left over from before the mod was switched off and on again
+                if (_soundPools.TryGetValue(type, out var old))
+                {
+                    foreach (AudioClip clip in old)
+                        if (clip != null) UnityEngine.Object.Destroy(clip);
+                }
                 _soundPools[type] = new List<AudioClip>();
                 _shuffleBags[type] = new List<int>();
                 _lastPlayedIndex[type] = -1;
@@ -85,6 +99,7 @@ namespace PuckUltimateFrisbeeMod
 
             // 1. Build Physical Model Procedural Sound Variations
             BuildProceduralAudioPools();
+            BuildParkSounds();
 
             // 2. Load custom WAV files + generate randomized DSP remix banks
             if (!string.IsNullOrEmpty(pluginFolder))
@@ -438,7 +453,7 @@ namespace PuckUltimateFrisbeeMod
             catch { }
         }
 
-        public static void PlayLocal3DSound(UltimateSoundType type, Vector3 position, float volume = 1f, float pitch = 1f)
+        public static void PlayLocal3DSound(UltimateSoundType type, Vector3 position, float volume = 1f, float pitch = 1f, float range = 45f)
         {
             if (UltimateFrisbeePlugin.IsHeadlessServer) return;
             if (!_soundPools.TryGetValue(type, out var pool) || pool.Count == 0) return;
@@ -454,7 +469,7 @@ namespace PuckUltimateFrisbeeMod
             src.spatialBlend = 0.85f;
             src.rolloffMode = AudioRolloffMode.Linear;
             src.minDistance = 2.0f;
-            src.maxDistance = 45.0f;
+            src.maxDistance = range;
             src.bypassReverbZones = true;
             src.reverbZoneMix = 0f;
 

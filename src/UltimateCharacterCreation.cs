@@ -426,8 +426,11 @@ namespace PuckUltimateFrisbeeMod
         private static readonly KeybindRowInfo[] WarmupRows =
         {
             new KeybindRowInfo { Action = UltimateBindAction.RecallDisc,     Title = "Recall Disc / Lie", Description = "Snap idle disc to hand (or warp to golf lie)." },
-            new KeybindRowInfo { Action = UltimateBindAction.AutoPass,       Title = "Auto-Passer",       Description = "Launch a practice pass (V cycles mode)." },
-            new KeybindRowInfo { Action = UltimateBindAction.ToggleDiscGolf, Title = "18-Hole Disc Golf", Description = "Toggle the 18-hole stadium Disc Golf course." }
+            new KeybindRowInfo { Action = UltimateBindAction.AutoPass,       Title = "Auto-Passer",       Description = "Launch a practice pass." },
+            new KeybindRowInfo { Action = UltimateBindAction.CyclePassMode,  Title = "Auto-Pass Mode",    Description = "Choose between cuts, layouts and skies." },
+            new KeybindRowInfo { Action = UltimateBindAction.ToggleDiscGolf, Title = "Disc Golf",         Description = "Choose a course, or leave the round." },
+            new KeybindRowInfo { Action = UltimateBindAction.GolfScorecard,  Title = "Golf Scorecard",    Description = "Show or hide the scores on every hole." },
+            new KeybindRowInfo { Action = UltimateBindAction.ToggleJackpot,  Title = "Jackpot 500",       Description = "Join or leave the Jackpot arena." }
         };
 
         private static readonly KeybindRowInfo[] BaseOverrideRows =
@@ -861,34 +864,37 @@ namespace PuckUltimateFrisbeeMod
             UltimateKeybindManager.RequestRescan();
         }
 
+        /// <summary>The game draws text darker than its colour says, and rectangles as they are given. This evens it out.</summary>
+        private static Color Text(Color c) => c.gamma;
+
         private void EnsureStyles()
         {
             if (_titleStyle != null) return;
 
             _titleStyle = new GUIStyle(GUI.skin.label) { fontSize = 26, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft };
             _subStyle = new GUIStyle(GUI.skin.label) { fontSize = 12, alignment = TextAnchor.MiddleLeft };
-            _subStyle.normal.textColor = TextMuted;
+            _subStyle.normal.textColor = Text(TextMuted);
 
             _secStyle = new GUIStyle(GUI.skin.label) { fontSize = 14, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft };
             _secStyle.normal.textColor = TextPrimary;
 
-            _rowLabelStyle = new GUIStyle(GUI.skin.label) { fontSize = 14, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft };
+            _rowLabelStyle = new GUIStyle(GUI.skin.label) { fontSize = 14, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft, clipping = TextClipping.Overflow };
             _rowLabelStyle.normal.textColor = TextPrimary;
 
             _rowDescStyle = new GUIStyle(GUI.skin.label) { fontSize = 11, alignment = TextAnchor.MiddleLeft, wordWrap = true };
-            _rowDescStyle.normal.textColor = TextMuted;
+            _rowDescStyle.normal.textColor = Text(TextMuted);
 
-            _bindTitleStyle = new GUIStyle(GUI.skin.label) { fontSize = 13, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft };
+            _bindTitleStyle = new GUIStyle(GUI.skin.label) { fontSize = 13, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft, wordWrap = false, clipping = TextClipping.Overflow };
             _bindTitleStyle.normal.textColor = TextPrimary;
 
             _bindDescStyle = new GUIStyle(GUI.skin.label) { fontSize = 10, alignment = TextAnchor.MiddleLeft, wordWrap = false };
-            _bindDescStyle.normal.textColor = TextMuted;
+            _bindDescStyle.normal.textColor = Text(TextMuted);
 
             _infoBodyStyle = new GUIStyle(GUI.skin.label) { fontSize = 11, alignment = TextAnchor.UpperLeft, wordWrap = true };
-            _infoBodyStyle.normal.textColor = TextMuted;
+            _infoBodyStyle.normal.textColor = Text(TextMuted);
 
             _valStyle = new GUIStyle(GUI.skin.label) { fontSize = 12, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-            _valStyle.normal.textColor = Accent;
+            _valStyle.normal.textColor = Text(Accent);
 
             _hintOverlayStyle = new GUIStyle(GUI.skin.label) { fontSize = 11, alignment = TextAnchor.MiddleCenter };
             _hintOverlayStyle.normal.textColor = new Color(0.85f, 0.88f, 0.92f, 0.70f);
@@ -918,7 +924,7 @@ namespace PuckUltimateFrisbeeMod
             DrawBorder(r, overrideBorder ?? ((hover || overrideBg.HasValue) ? Accent : PanelBorder), 1f);
 
             Color prevTextCol = _valStyle.normal.textColor;
-            _valStyle.normal.textColor = overrideText ?? ((overrideBg.HasValue || hover) ? TextPrimary : Accent);
+            _valStyle.normal.textColor = Text(overrideText ?? ((overrideBg.HasValue || hover) ? TextPrimary : Accent));
             bool clicked = GUI.Button(r, text, _valStyle);
             _valStyle.normal.textColor = prevTextCol;
 
@@ -957,7 +963,7 @@ namespace PuckUltimateFrisbeeMod
             // Header Title
             _titleStyle.normal.textColor = TextPrimary;
             GUI.Label(new Rect(x, y, 145f, 34f), "ULTIMATE", _titleStyle);
-            _titleStyle.normal.textColor = Accent;
+            _titleStyle.normal.textColor = Text(Accent);
             GUI.Label(new Rect(x + 140f, y, 220f, 34f), _activeTab == MenuTab.Appearance ? "ATHLETE" : "CONTROLS", _titleStyle);
 
             // Top-Right Tab Switcher (APPEARANCE | KEYBINDS)
@@ -1141,7 +1147,7 @@ namespace PuckUltimateFrisbeeMod
         private void DrawKeybindsTab(Rect panelRect, float x, float y, float usableW, float secH, float footerY)
         {
             float colGap = 16f;
-            float colW = (usableW - colGap) * 0.5f;
+            float colW = 408f;
             float rightX = x + colW + colGap;
 
             // =================================================================
@@ -1161,8 +1167,11 @@ namespace PuckUltimateFrisbeeMod
                 rowY += 52f;
             }
 
+            // The right column is a little wider: its warmup tools stand two in a row
+            colW = usableW - colGap - colW;
+
             // =================================================================
-            // RIGHT COLUMN: BASE-GAME OVERRIDES (4 rows) + WARMUP TOOLS (3 rows)
+            // RIGHT COLUMN: BASE-GAME OVERRIDES (4 rows) + WARMUP TOOLS (3 rows of 2)
             // =================================================================
             Rect rightCard = new Rect(rightX, y, colW, secH);
             DrawRect(rightCard, SectionBg);
@@ -1191,11 +1200,15 @@ namespace PuckUltimateFrisbeeMod
             GUI.Label(new Rect(rightX + 26f, warmupTop + 6f, colW - 40f, 20f), "WARMUP TOOLS", _secStyle);
 
             float wRowY = warmupTop + 30f;
+            float cellW = (colW - 24f - 6f) * 0.5f;
+            string hint = "Point at a tool to read what it does.";
             for (int i = 0; i < WarmupRows.Length; i++)
             {
-                DrawKeybindRow(new Rect(rightX + 12f, wRowY, colW - 24f, 43f), WarmupRows[i], isOverrideRow: false);
-                wRowY += 46f;
+                Rect cell = new Rect(rightX + 12f + (i % 2) * (cellW + 6f), wRowY + (i / 2) * 46f, cellW, 43f);
+                if (cell.Contains(Event.current.mousePosition)) hint = WarmupRows[i].Description;
+                DrawKeybindCell(cell, WarmupRows[i]);
             }
+            GUI.Label(new Rect(rightX + 166f, warmupTop + 7f, colW - 180f, 20f), hint, _bindDescStyle);
 
             // =================================================================
             // FOOTER
@@ -1206,7 +1219,7 @@ namespace PuckUltimateFrisbeeMod
                     ? "  ·  BKSP for Game Default"
                     : "";
                 Color prevSub = _subStyle.normal.textColor;
-                _subStyle.normal.textColor = ListenAccent;
+                _subStyle.normal.textColor = Text(ListenAccent);
                 GUI.Label(new Rect(x, footerY + 6f, 560f, 22f),
                     $"LISTENING — Press any key or mouse button  ·  ESC to cancel{extra}", _subStyle);
                 _subStyle.normal.textColor = prevSub;
@@ -1226,6 +1239,25 @@ namespace PuckUltimateFrisbeeMod
             if (DrawStyledButton(new Rect(panelRect.xMax - 130f, footerY, 108f, 32f), "CLOSE"))
             {
                 Hide();
+            }
+        }
+
+        /// <summary>Half as wide as a row: the name and the key. What it does is said above the cells.</summary>
+        private void DrawKeybindCell(Rect cell, KeybindRowInfo info)
+        {
+            DrawRect(cell, RowBg);
+            bool isListening = _listeningAction.HasValue && _listeningAction.Value == info.Action;
+            GUI.Label(new Rect(cell.x + 10f, cell.y + 11f, cell.width - 100f, 21f), info.Title, _bindTitleStyle);
+
+            Rect bindBtn = new Rect(cell.xMax - 86f, cell.y + 7f, 78f, 29f);
+            if (DrawStyledButton(
+                bindBtn,
+                isListening ? "KEY..." : UltimateKeybindManager.GetDisplayLabel(info.Action),
+                isListening ? new Color(0.55f, 0.38f, 0.10f, 1f) : (Color?)null,
+                isListening ? ListenAccent : (Color?)null,
+                isListening ? TextPrimary : (Color?)null))
+            {
+                StartListeningForBind(info.Action);
             }
         }
 
@@ -1312,8 +1344,8 @@ namespace PuckUltimateFrisbeeMod
         {
             DrawRect(rowRect, RowBg);
 
-            GUI.Label(new Rect(rowRect.x + 14f, rowRect.y + 6f, 290f, 20f), title, _rowLabelStyle);
-            GUI.Label(new Rect(rowRect.x + 14f, rowRect.y + 26f, 310f, 20f), desc, _rowDescStyle);
+            GUI.Label(new Rect(rowRect.x + 14f, rowRect.y + 3f, 290f, 20f), title, _rowLabelStyle);
+            GUI.Label(new Rect(rowRect.x + 14f, rowRect.y + 20f, 324f, 32f), desc, _rowDescStyle); // up to two lines
 
             int safeIdx = Mathf.Clamp(currentIdx, 0, options.Length - 1);
 

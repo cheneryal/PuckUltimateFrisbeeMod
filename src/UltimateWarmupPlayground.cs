@@ -19,7 +19,7 @@ namespace PuckUltimateFrisbeeMod
         Sky = 3
     }
 
-    public static class UltimateWarmupPlayground
+    public static partial class UltimateWarmupPlayground
     {
         public const string WarmupMessageName = "ULTIMATE/Warmup";
 
@@ -35,6 +35,7 @@ namespace PuckUltimateFrisbeeMod
         private const byte OpServerDiscColorSync    = 14;
         private const byte OpServerAllGolfVisuals   = 15;
         private const byte OpServerJackpotSync      = 16;
+        private const byte OpServerParkEvent        = 17;
 
         [Serializable]
         private class WarmupRecordsData
@@ -50,15 +51,8 @@ namespace PuckUltimateFrisbeeMod
             public float FastestGolfSeconds = 0f;
             public int FastestGolfVsPar = 999;
             public string FastestGolfHolder = "";
-        }
-
-        public struct DiscGolfHole
-        {
-            public string Name;
-            public int Par;
-            public Vector3 TeePos;
-            public Vector3 BasketPos;
-            public float BasketHeight;
+            // One JSON text per course: Unity's JsonUtility leaves out lists of a plugin's own classes
+            public List<string> Courses = new List<string>();
         }
 
         public class WarmupToast
@@ -73,9 +67,13 @@ namespace PuckUltimateFrisbeeMod
         public struct ActiveGolferVisual
         {
             public ulong ClientId;
+            public byte CourseId;
             public int HoleIndex;
             public Color32 Color;
             public string PlayerName;
+            public int VsPar;
+            public int HoleStrokes;
+            public byte[] Scores;       // strokes on each hole of the course, 0 = not played yet
         }
 
         public struct JackpotScoreEntry
@@ -221,35 +219,11 @@ namespace PuckUltimateFrisbeeMod
         public const float JackpotZoneRadius = 12.0f;
         public const int JackpotWinScore = 500;
 
-        // 18-Hole Stadium Course (Front 9 Par 21 + Back 9 Par 21 = Par 42)
-        public static readonly DiscGolfHole[] CourseHoles = new DiscGolfHole[]
-        {
-            // --- FRONT 9 ---
-            new DiscGolfHole { Name = "Warmup Ace Run",     Par = 2, TeePos = new Vector3(0f, 0f, -14f),   BasketPos = new Vector3(0f, 0f, 10f),    BasketHeight = 1.35f },
-            new DiscGolfHole { Name = "Left Sideline Bend", Par = 2, TeePos = new Vector3(11f, 0f, -18f),  BasketPos = new Vector3(-13f, 0f, 14f),  BasketHeight = 1.35f },
-            new DiscGolfHole { Name = "Forehand Alley",     Par = 2, TeePos = new Vector3(-12f, 0f, -16f), BasketPos = new Vector3(13f, 0f, 16f),   BasketHeight = 1.35f },
-            new DiscGolfHole { Name = "Blue Corner Pylon",  Par = 3, TeePos = new Vector3(-10f, 0f, -22f), BasketPos = new Vector3(14f, 0f, 38f),   BasketHeight = 1.35f },
-            new DiscGolfHole { Name = "Crosswind Test",     Par = 2, TeePos = new Vector3(-15f, 0f, 4f),   BasketPos = new Vector3(15f, 0f, 6f),    BasketHeight = 1.35f },
-            new DiscGolfHole { Name = "Sky Basket",         Par = 2, TeePos = new Vector3(0f, 0f, 22f),    BasketPos = new Vector3(0f, 0f, -4f),    BasketHeight = 3.35f },
-            new DiscGolfHole { Name = "The Big Huck",       Par = 3, TeePos = new Vector3(0f, 0f, -32f),   BasketPos = new Vector3(0f, 0f, 32f),    BasketHeight = 1.35f },
-            new DiscGolfHole { Name = "Red Endzone Island", Par = 2, TeePos = new Vector3(12f, 0f, 12f),   BasketPos = new Vector3(-8f, 0f, -36f),  BasketHeight = 1.35f },
-            new DiscGolfHole { Name = "Front-9 Finale",     Par = 3, TeePos = new Vector3(-13f, 0f, -36f), BasketPos = new Vector3(12f, 0f, 34f),   BasketHeight = 1.35f },
-
-            // --- BACK 9 ---
-            new DiscGolfHole { Name = "Midfield Quickdraw", Par = 2, TeePos = new Vector3(14f, 0f, 18f),   BasketPos = new Vector3(-4f, 0f, 4f),    BasketHeight = 1.35f },
-            new DiscGolfHole { Name = "Hammer Loft",        Par = 2, TeePos = new Vector3(-12f, 0f, -8f),  BasketPos = new Vector3(10f, 0f, 12f),   BasketHeight = 3.85f },
-            new DiscGolfHole { Name = "Sideline Slicer",    Par = 2, TeePos = new Vector3(15f, 0f, -34f),  BasketPos = new Vector3(15f, 0f, 14f),   BasketHeight = 1.35f },
-            new DiscGolfHole { Name = "Backhand Sweeper",   Par = 2, TeePos = new Vector3(-15f, 0f, 34f),  BasketPos = new Vector3(-15f, 0f, -14f), BasketHeight = 1.35f },
-            new DiscGolfHole { Name = "Endzone Diagonal",   Par = 3, TeePos = new Vector3(-14f, 0f, 42f),  BasketPos = new Vector3(14f, 0f, -26f),  BasketHeight = 1.35f },
-            new DiscGolfHole { Name = "Elevated Corner",    Par = 2, TeePos = new Vector3(12f, 0f, -26f),  BasketPos = new Vector3(-12f, 0f, -42f), BasketHeight = 3.15f },
-            new DiscGolfHole { Name = "Goal-Line Thread",   Par = 3, TeePos = new Vector3(-14f, 0f, -42f), BasketPos = new Vector3(10f, 0f, 22f),   BasketHeight = 1.35f },
-            new DiscGolfHole { Name = "Tower Ace Run",      Par = 2, TeePos = new Vector3(0f, 0f, 38f),    BasketPos = new Vector3(0f, 0f, 14f),    BasketHeight = 4.10f },
-            new DiscGolfHole { Name = "Full-Field Monster", Par = 3, TeePos = new Vector3(-14f, 0f, -44f), BasketPos = new Vector3(14f, 0f, 44f),   BasketHeight = 1.35f }
-        };
-
         private class PlayerDiscGolfSession
         {
             public bool Active;
+            public byte CourseId;
+            public readonly byte[] Scores = new byte[18];
             public int HoleIndex;
             public int HoleStrokes;
             public int TotalStrokes;
@@ -260,6 +234,9 @@ namespace PuckUltimateFrisbeeMod
             public Color32 DiscColor;
             public float CourseStartTime = -1f;
             public float NextHoleAdvanceAt = -1f;
+
+            public DiscGolfCourse Course => UltimateDiscGolfCourses.Get(CourseId);
+            public DiscGolfHole Hole => UltimateDiscGolfCourses.GetHole(CourseId, HoleIndex);
         }
 
         private static CustomMessagingManager _registeredCmm;
@@ -293,15 +270,12 @@ namespace PuckUltimateFrisbeeMod
         public static string RecordLongestLayoutHolder = "";
         public static int RecordBestRallyStreak = 0;
         public static string RecordBestRallyHolders = "";
-        public static int RecordBestGolfVsPar = 999;
-        public static float RecordBestGolfTimeSeconds = 0f;
-        public static string RecordBestGolfHolder = "";
-        public static float RecordFastestGolfSeconds = 0f;
-        public static int RecordFastestGolfVsPar = 999;
-        public static string RecordFastestGolfHolder = "";
+        public static readonly GolfCourseRecord[] GolfRecords = NewGolfRecords();   // by course id
 
         // Client synced state
         public static bool ClientGolfActive = false;
+        public static byte ClientGolfCourseId = 0;
+        public static readonly byte[] ClientGolfScores = new byte[18];
         public static int ClientGolfHoleIndex = 0;
         public static int ClientGolfHoleStrokes = 0;
         public static int ClientGolfTotalVsPar = 0;
@@ -356,6 +330,8 @@ namespace PuckUltimateFrisbeeMod
         public static void ResetClientState()
         {
             ClientGolfActive = false;
+            ClientGolfCourseId = 0;
+            Array.Clear(ClientGolfScores, 0, ClientGolfScores.Length);
             ClientGolfHoleIndex = 0;
             ClientGolfHoleStrokes = 0;
             ClientGolfTotalVsPar = 0;
@@ -455,18 +431,20 @@ namespace PuckUltimateFrisbeeMod
                 RecordBestRallyStreak     = data.BestRallyStreak;
                 RecordBestRallyHolders    = data.BestRallyHolders ?? "";
 
-                if (data.CourseHoleCount == CourseHoles.Length)
+                GolfCourseRecord stadium = GolfRecords[UltimateDiscGolfCourses.StadiumId];
+                if (data.CourseHoleCount == UltimateDiscGolfCourses.StadiumHoles.Length)
                 {
-                    RecordBestGolfVsPar       = data.BestGolfVsPar;
-                    RecordBestGolfTimeSeconds = data.BestGolfTimeSeconds;
-                    RecordBestGolfHolder      = data.BestGolfHolder ?? "";
-                    RecordFastestGolfSeconds  = data.FastestGolfSeconds;
-                    RecordFastestGolfVsPar    = data.FastestGolfVsPar;
-                    RecordFastestGolfHolder   = data.FastestGolfHolder ?? "";
+                    stadium.BestVsPar      = data.BestGolfVsPar;
+                    stadium.BestSeconds    = data.BestGolfTimeSeconds;
+                    stadium.BestHolder     = data.BestGolfHolder ?? "";
+                    stadium.FastestSeconds = data.FastestGolfSeconds;
+                    stadium.FastestVsPar   = data.FastestGolfVsPar;
+                    stadium.FastestHolder  = data.FastestGolfHolder ?? "";
                 }
+                LoadCourseRecords(data.Courses);
 
                 UltimateFrisbeePlugin.ModLogger.Info(
-                    $"[WarmupPlayground] Loaded persistent records from '{path}' (BestRally={RecordBestRallyStreak}, BestGolf={RecordBestGolfVsPar}).");
+                    $"[WarmupPlayground] Loaded persistent records from '{path}' (BestRally={RecordBestRallyStreak}, BestGolf={stadium.BestVsPar}).");
             }
             catch (Exception ex)
             {
@@ -479,19 +457,21 @@ namespace PuckUltimateFrisbeeMod
             if (!NetworkRoles.IsServer) return;
             try
             {
+                GolfCourseRecord stadium = GolfRecords[UltimateDiscGolfCourses.StadiumId];
                 var data = new WarmupRecordsData
                 {
-                    CourseHoleCount     = CourseHoles.Length,
+                    CourseHoleCount     = UltimateDiscGolfCourses.StadiumHoles.Length,
                     LongestLayoutMeters = RecordLongestLayoutMeters,
                     LongestLayoutHolder = RecordLongestLayoutHolder ?? "",
                     BestRallyStreak     = RecordBestRallyStreak,
                     BestRallyHolders    = RecordBestRallyHolders ?? "",
-                    BestGolfVsPar       = RecordBestGolfVsPar,
-                    BestGolfTimeSeconds = RecordBestGolfTimeSeconds,
-                    BestGolfHolder      = RecordBestGolfHolder ?? "",
-                    FastestGolfSeconds  = RecordFastestGolfSeconds,
-                    FastestGolfVsPar    = RecordFastestGolfVsPar,
-                    FastestGolfHolder   = RecordFastestGolfHolder ?? ""
+                    BestGolfVsPar       = stadium.BestVsPar,
+                    BestGolfTimeSeconds = stadium.BestSeconds,
+                    BestGolfHolder      = stadium.BestHolder ?? "",
+                    FastestGolfSeconds  = stadium.FastestSeconds,
+                    FastestGolfVsPar    = stadium.FastestVsPar,
+                    FastestGolfHolder   = stadium.FastestHolder ?? "",
+                    Courses             = SaveCourseRecords()
                 };
 
                 string path = GetRecordsFilePath();
@@ -575,7 +555,8 @@ namespace PuckUltimateFrisbeeMod
             }
         }
 
-        public static void ClientRequestToggleDiscGolf()
+        /// <summary>Starts a round on a course, or leaves the current one (LeaveGolf).</summary>
+        public static void ClientRequestDiscGolf(byte course)
         {
             EnsureNetworkRegistered();
             var nm = NetworkManager.Singleton;
@@ -584,6 +565,7 @@ namespace PuckUltimateFrisbeeMod
             using (var writer = new FastBufferWriter(16, Allocator.Temp))
             {
                 writer.WriteValueSafe(OpClientToggleDiscGolf);
+                writer.WriteValueSafe(course);
                 nm.CustomMessagingManager.SendNamedMessage(WarmupMessageName, NetworkManager.ServerClientId, writer, NetworkDelivery.Reliable);
             }
         }
@@ -620,7 +602,12 @@ namespace PuckUltimateFrisbeeMod
                         ServerHandleAutoPass(senderId, (WarmupAutoPassMode)modeByte, camPitchDeg);
                         return;
                     }
-                    if (op == OpClientToggleDiscGolf)  { ServerHandleToggleDiscGolf(senderId); return; }
+                    if (op == OpClientToggleDiscGolf)
+                    {
+                        reader.ReadValueSafe(out byte course);
+                        ServerHandleDiscGolf(senderId, course);
+                        return;
+                    }
                     if (op == OpClientToggleJackpot)   { ServerHandleToggleJackpot(senderId); return; }
                 }
 
@@ -629,6 +616,8 @@ namespace PuckUltimateFrisbeeMod
                     if (op == OpServerDiscGolfState)
                     {
                         reader.ReadValueSafe(out bool active);
+                        reader.ReadValueSafe(out byte courseId);
+                        ReadScores(reader, ClientGolfScores);
                         reader.ReadValueSafe(out int holeIdx);
                         reader.ReadValueSafe(out int holeStrokes);
                         reader.ReadValueSafe(out int totalVsPar);
@@ -641,7 +630,8 @@ namespace PuckUltimateFrisbeeMod
                         reader.ReadValueSafe(out bool timerRunning);
 
                         ClientGolfActive = active;
-                        ClientGolfHoleIndex = Mathf.Clamp(holeIdx, 0, CourseHoles.Length - 1);
+                        ClientGolfCourseId = courseId;
+                        ClientGolfHoleIndex = Mathf.Clamp(holeIdx, 0, UltimateDiscGolfCourses.Get(courseId).Holes.Length - 1);
                         ClientGolfHoleStrokes = holeStrokes;
                         ClientGolfTotalVsPar = totalVsPar;
                         ClientGolfHasThrown = hasThrown;
@@ -666,12 +656,7 @@ namespace PuckUltimateFrisbeeMod
                         reader.ReadValueSafe(out RecordLongestLayoutHolder);
                         reader.ReadValueSafe(out RecordBestRallyStreak);
                         reader.ReadValueSafe(out RecordBestRallyHolders);
-                        reader.ReadValueSafe(out RecordBestGolfVsPar);
-                        reader.ReadValueSafe(out RecordBestGolfTimeSeconds);
-                        reader.ReadValueSafe(out RecordBestGolfHolder);
-                        reader.ReadValueSafe(out RecordFastestGolfSeconds);
-                        reader.ReadValueSafe(out RecordFastestGolfVsPar);
-                        reader.ReadValueSafe(out RecordFastestGolfHolder);
+                        ReadGolfRecords(reader);
                     }
                     else if (op == OpServerDiscColorSync)
                     {
@@ -703,18 +688,27 @@ namespace PuckUltimateFrisbeeMod
                         for (int i = 0; i < count; i++)
                         {
                             reader.ReadValueSafe(out ulong cid);
+                            reader.ReadValueSafe(out byte course);
                             reader.ReadValueSafe(out byte holeIdx);
                             reader.ReadValueSafe(out byte r);
                             reader.ReadValueSafe(out byte g);
                             reader.ReadValueSafe(out byte b);
                             reader.ReadValueSafe(out string pName);
+                            reader.ReadValueSafe(out short vsPar);
+                            reader.ReadValueSafe(out byte strokes);
+                            var scores = new byte[18];
+                            ReadScores(reader, scores);
 
                             ClientActiveGolfers.Add(new ActiveGolferVisual
                             {
                                 ClientId = cid,
-                                HoleIndex = Mathf.Clamp(holeIdx, 0, CourseHoles.Length - 1),
+                                CourseId = course,
+                                HoleIndex = Mathf.Clamp(holeIdx, 0, UltimateDiscGolfCourses.Get(course).Holes.Length - 1),
                                 Color = new Color32(r, g, b, 255),
-                                PlayerName = pName ?? "Player"
+                                PlayerName = pName ?? "Player",
+                                VsPar = vsPar,
+                                HoleStrokes = strokes,
+                                Scores = scores
                             });
                         }
                         ClientGolfVisualsVersion++;
@@ -746,6 +740,14 @@ namespace PuckUltimateFrisbeeMod
                         ClientLocalInJackpot = active && localIn;
                         ClientJackpotStatus = status ?? "";
                     }
+                    else if (op == OpServerParkEvent)
+                    {
+                        reader.ReadValueSafe(out byte kind);
+                        reader.ReadValueSafe(out Vector3 at);
+                        reader.ReadValueSafe(out Vector3 dir);
+                        reader.ReadValueSafe(out float strength);
+                        UltimateParkEffects.Play((ParkEventKind)kind, at, dir, strength);
+                    }
                     else if (op == OpServerClearAll)
                     {
                         ResetClientState();
@@ -768,6 +770,7 @@ namespace PuckUltimateFrisbeeMod
 
             if (newPhase != GamePhase.Warmup && newPhase != GamePhase.None)
             {
+                ServerBringEveryoneBack();
                 ReleaseAllDiscGolfClaims();
                 ServerStopJackpot(broadcast: false);
                 _serverGolfSessions.Clear();
@@ -824,6 +827,7 @@ namespace PuckUltimateFrisbeeMod
                 Player p = PlayerRegistry.GetPlayerByClientId(cid);
                 if (p == null || !p.IsCharacterSpawned || p.PlayerBody == null)
                 {
+                    if (sess.Course.InPark) ServerBringBackToField(null, sess.ActiveCourseDisc);
                     ReleaseSessionDisc(sess);
                     _serverGolfSessions.Remove(cid);
                     ServerBroadcastAllGolfVisuals();
@@ -883,6 +887,8 @@ namespace PuckUltimateFrisbeeMod
                 }
                 sess.HoleStrokes++;
                 sess.HasThrownOnHole = true;
+                UltimateGolfPhysics.Untrack(ds, disc.Rigidbody);
+                ds.GolfDry = thrower.PlayerBody != null ? thrower.PlayerBody.transform.position : launchPos;
                 DiscGolfCollisionIsolator.IgnoreNonOwnersForDisc(disc, thrower.OwnerClientId);
                 ServerSendDiscGolfState(thrower.OwnerClientId, sess);
             }
@@ -904,7 +910,7 @@ namespace PuckUltimateFrisbeeMod
                 sess.NextHoleAdvanceAt < 0f &&
                 sess.ActiveCourseDisc == disc)
             {
-                DiscGolfHole hole = CourseHoles[sess.HoleIndex];
+                DiscGolfHole hole = sess.Hole;
                 if (DoesSegmentHitBasket(ds.PrevFlightPos, currPos, hole))
                 {
                     ServerCompleteDiscGolfHole(thrower, sess, disc, ds, hole);
@@ -1556,9 +1562,16 @@ namespace PuckUltimateFrisbeeMod
 
             if (_serverGolfSessions.TryGetValue(clientId, out var sess) && sess.Active && sess.NextHoleAdvanceAt < 0f)
             {
-                DiscGolfHole hole = CourseHoles[sess.HoleIndex];
-                Vector3 warpSpot = sess.HasThrownOnHole ? sess.CurrentLiePos : hole.TeePos;
-                Vector3 lookDir = hole.BasketPos - warpSpot;
+                DiscGolfHole hole = sess.Hole;
+                if (hole.InPark && sess.ActiveCourseDisc != null && UltimateRulesManager.GetDiscState(sess.ActiveCourseDisc).IsDiscInFlight)
+                {
+                    ServerSendTelemetryCard(clientId, "STILL MOVING", "Wait until your disc has come to rest.", "#4a9eff");
+                    return;
+                }
+                Vector3 warpSpot = sess.HasThrownOnHole ? sess.CurrentLiePos : FindTeeSpot(player, hole);
+                Vector3 target = hole.InPark ? NextTarget(hole, warpSpot) : hole.BasketPos;
+                if (hole.InPark && sess.HasThrownOnHole) warpSpot = UltimateGolfFlight.StandingSpot(warpSpot, target);
+                Vector3 lookDir = target - warpSpot;
                 lookDir.y = 0f;
                 Quaternion lookRot = lookDir.sqrMagnitude > 0.01f
                     ? Quaternion.LookRotation(lookDir.normalized, Vector3.up)
@@ -1567,7 +1580,7 @@ namespace PuckUltimateFrisbeeMod
                 player.PlayerBody.Server_Unfreeze();
                 UltimateRulesManager.TeleportPlayerBody(
                     player.PlayerBody,
-                    new Vector3(warpSpot.x, 0.25f, warpSpot.z),
+                    new Vector3(warpSpot.x, UltimatePark.FloorUnder(warpSpot + Vector3.up) + 0.25f, warpSpot.z),
                     lookRot);
 
                 Puck golfDisc = EnsureSessionDiscClaimed(player, sess);
@@ -1806,25 +1819,27 @@ namespace PuckUltimateFrisbeeMod
         }
 
         // =====================================================================
-        // SERVER HANDLER: 18-HOLE STADIUM DISC GOLF (H)
+        // SERVER HANDLER: DISC GOLF (H)
         // =====================================================================
-        private static void ServerHandleToggleDiscGolf(ulong clientId)
+        private static void ServerHandleDiscGolf(ulong clientId, byte request)
         {
             if (!UltimateRulesManager.IsWarmup) return;
 
             Player player = PlayerRegistry.GetPlayerByClientId(clientId);
             if (player == null || !player.IsCharacterSpawned || player.PlayerBody == null) return;
 
-            if (_serverGolfSessions.TryGetValue(clientId, out var existing) && existing.Active)
+            bool golfing = _serverGolfSessions.TryGetValue(clientId, out var existing) && existing.Active;
+            if (request == LeaveGolf)
             {
-                ReleaseSessionDisc(existing);
-                existing.Active = false;
-                _serverGolfSessions.Remove(clientId);
-                ServerSendDiscGolfState(clientId, null);
-                ServerBroadcastAllGolfVisuals();
+                if (!golfing) return;
+                ServerLeaveGolf(player, existing);
                 ServerSendTelemetryCard(clientId, "DISC GOLF ENDED", "Your disc is back in free warmup.", "#95a5a6");
                 return;
             }
+            if (golfing) return;
+
+            DiscGolfCourse course = UltimateDiscGolfCourses.Get(request);
+            if (course.InPark && !UltimatePark.Exists) course = UltimateDiscGolfCourses.Get(UltimateDiscGolfCourses.StadiumId);
 
             // Leave Jackpot cleanly if player was in Jackpot
             if (_serverJackpotActive && _serverJackpotParticipants.Remove(clientId))
@@ -1840,12 +1855,13 @@ namespace PuckUltimateFrisbeeMod
             var sess = new PlayerDiscGolfSession
             {
                 Active = true,
+                CourseId = course.Id,
                 HoleIndex = 0,
                 HoleStrokes = 0,
                 TotalStrokes = 0,
                 TotalParCompleted = 0,
                 HasThrownOnHole = false,
-                CurrentLiePos = CourseHoles[0].TeePos,
+                CurrentLiePos = course.Holes[0].TeePos,
                 DiscColor = assignedColor,
                 CourseStartTime = -1f,
                 NextHoleAdvanceAt = -1f
@@ -1865,8 +1881,8 @@ namespace PuckUltimateFrisbeeMod
             ServerBroadcastAllGolfVisuals();
             ServerSendTelemetryCard(
                 clientId,
-                $"HOLE 1/{CourseHoles.Length}: {CourseHoles[0].Name.ToUpper()}",
-                $"Par {CourseHoles[0].Par} • Timer starts on your first throw! Press R for lie.",
+                $"{course.Name.ToUpper()} • {course.Holes.Length} HOLES, PAR {course.Par}",
+                "The clock starts with your first throw.",
                 "#" + ColorUtility.ToHtmlStringRGB(assignedColor));
         }
 
@@ -1946,23 +1962,43 @@ namespace PuckUltimateFrisbeeMod
 
         private static void SetupPlayerAtCurrentTee(Player player, PlayerDiscGolfSession sess)
         {
-            DiscGolfHole hole = CourseHoles[sess.HoleIndex];
+            DiscGolfHole hole = sess.Hole;
             sess.HoleStrokes = 0;
             sess.HasThrownOnHole = false;
             sess.CurrentLiePos = hole.TeePos;
 
-            Vector3 lookDir = hole.BasketPos - hole.TeePos;
+            Vector3 lookDir = hole.AimPoint - hole.TeePos;
             lookDir.y = 0f;
             Quaternion lookRot = lookDir.sqrMagnitude > 0.01f
                 ? Quaternion.LookRotation(lookDir.normalized, Vector3.up)
                 : Quaternion.identity;
 
-            Vector3 teeSpot = new Vector3(hole.TeePos.x, 0.25f, hole.TeePos.z);
-            Vector3 rightDir = Vector3.Cross(Vector3.up, lookDir.sqrMagnitude > 0.01f ? lookDir.normalized : Vector3.forward);
-            float[] sideOffsets = { 0f, 1.15f, -1.15f, 2.1f, -2.1f };
-            for (int o = 0; o < sideOffsets.Length; o++)
+            Vector3 teeSpot = FindTeeSpot(player, hole);
+            teeSpot.y += 0.25f;
+
+            player.PlayerBody.Server_Unfreeze();
+            UltimateRulesManager.TeleportPlayerBody(player.PlayerBody, teeSpot, lookRot);
+
+            // Also when it is in hand already: the pivot foot has to come along to the tee
+            Puck golfDisc = EnsureSessionDiscClaimed(player, sess);
+            if (golfDisc != null && !IsDiscHeldByOtherPlayer(golfDisc, player.OwnerClientId, out _))
             {
-                Vector3 candidate = teeSpot + rightDir * sideOffsets[o];
+                Puck_UltimatePhysicsAndCatch_Patch.ServerGiveWarmupDiscToPlayer(golfDisc, player);
+            }
+        }
+
+        /// <summary>A free place on the tee: in the middle, beside it, or a step further back.</summary>
+        private static Vector3 FindTeeSpot(Player player, DiscGolfHole hole)
+        {
+            Vector3 lookDir = hole.AimPoint - hole.TeePos;
+            lookDir.y = 0f;
+            lookDir = lookDir.sqrMagnitude > 0.01f ? lookDir.normalized : Vector3.forward;
+            Vector3 rightDir = Vector3.Cross(Vector3.up, lookDir);
+            Vector3 teeSpot = hole.TeePos;
+            float[] sideOffsets = { 0f, 1.15f, -1.15f, 2.1f, -2.1f };
+            for (int o = 0; o < sideOffsets.Length * 2; o++)
+            {
+                Vector3 candidate = hole.TeePos + rightDir * sideOffsets[o % sideOffsets.Length] - lookDir * (o < sideOffsets.Length ? 0f : 1.5f);
                 bool occupied = false;
                 foreach (Player other in PlayerRegistry.GetPlayers(false))
                 {
@@ -1974,24 +2010,13 @@ namespace PuckUltimateFrisbeeMod
                 }
                 if (!occupied) { teeSpot = candidate; break; }
             }
-
-            player.PlayerBody.Server_Unfreeze();
-            UltimateRulesManager.TeleportPlayerBody(player.PlayerBody, teeSpot, lookRot);
-
-            Puck golfDisc = EnsureSessionDiscClaimed(player, sess);
-            if (golfDisc != null && !IsDiscHeldByOtherPlayer(golfDisc, player.OwnerClientId, out _))
-            {
-                var ds = UltimateRulesManager.GetDiscState(golfDisc);
-                if (ds.Holder != player)
-                {
-                    Puck_UltimatePhysicsAndCatch_Patch.ServerGiveWarmupDiscToPlayer(golfDisc, player);
-                }
-            }
+            teeSpot.y = UltimatePark.FloorUnder(teeSpot + Vector3.up);
+            return teeSpot;
         }
 
         private static bool DoesSegmentHitBasket(Vector3 a, Vector3 b, DiscGolfHole hole)
         {
-            Vector3 center = new Vector3(hole.BasketPos.x, hole.BasketHeight, hole.BasketPos.z);
+            Vector3 center = hole.BasketPos + Vector3.up * hole.BasketHeight;
             const float catchRadius = 0.82f;
             const float catchHalfHeight = 0.65f;
 
@@ -2028,11 +2053,12 @@ namespace PuckUltimateFrisbeeMod
                 new Vector2(ds.ReleaseOrigin.x, ds.ReleaseOrigin.z),
                 new Vector2(hole.BasketPos.x, hole.BasketPos.z));
 
-            Vector3 trayPos = new Vector3(hole.BasketPos.x, Mathf.Max(0.4f, hole.BasketHeight - 0.35f), hole.BasketPos.z);
+            Vector3 flight = disc.Rigidbody != null && !disc.Rigidbody.isKinematic ? disc.Rigidbody.linearVelocity : Vector3.down;
+            Vector3 trayPos = hole.BasketPos + Vector3.up * (hole.BasketHeight + ParkProps.TrayFloor + UltimateVisualTuning.DiscHalfThickness + 0.01f);
             Puck_UltimatePhysicsAndCatch_Patch.ServerParkWarmupDisc(disc, trayPos);
-
-            UltimateAudioManager.ServerBroadcastSound(UltimateSoundType.Catch, trayPos, 1.0f, 1.18f);
-            UltimateAudioManager.ServerBroadcastSound(UltimateSoundType.Block, trayPos, 0.45f, 1.38f);
+            sess.Scores[Mathf.Clamp(sess.HoleIndex, 0, sess.Scores.Length - 1)] = (byte)Mathf.Min(strokes, 255);
+            ServerBroadcastParkEvent(ParkEventKind.Chains, hole.BasketPos + Vector3.up * hole.BasketHeight, flight, flight.magnitude);
+            if (strokes == 1) ServerBroadcastParkEvent(ParkEventKind.Gun, UltimateParkLayout.GunMuzzle, UltimateParkLayout.GunDirection, 1f);
 
             string callout;
             string hex;
@@ -2051,7 +2077,7 @@ namespace PuckUltimateFrisbeeMod
 
             ServerSendTelemetryCard(
                 player.OwnerClientId,
-                $"{callout} (Hole {sess.HoleIndex + 1})",
+                $"{callout} (Hole {sess.Course.NumberOf(sess.HoleIndex)})",
                 $"{dist:F1}m {ds.ActiveFlightThrowType}{styleBonus} • Total: {totalStr}",
                 hex);
 
@@ -2060,18 +2086,20 @@ namespace PuckUltimateFrisbeeMod
                 string uname = string.IsNullOrEmpty(player.Username) ? "Player" : player.Username;
                 ServerBroadcastTelemetryCard(
                     "SERVER ACE!",
-                    $"{uname} aced Hole {sess.HoleIndex + 1} ({hole.Name}) from {dist:F1}m!",
+                    $"{uname} aced Hole {sess.Course.NumberOf(sess.HoleIndex)} ({hole.Name}) from {dist:F1}m!",
                     "#f1c40f");
             }
 
-            sess.NextHoleAdvanceAt = Time.time + 1.85f;
+            bool lastInPark = hole.InPark && sess.HoleIndex + 1 >= sess.Course.Holes.Length;
+            sess.NextHoleAdvanceAt = Time.time + (lastInPark ? 4.5f : hole.InPark ? 2.6f : 1.85f);
             ServerSendDiscGolfState(player.OwnerClientId, sess);
         }
 
         private static void AdvancePlayerToNextHole(Player player, PlayerDiscGolfSession sess)
         {
             sess.HoleIndex++;
-            if (sess.HoleIndex >= CourseHoles.Length)
+            DiscGolfCourse course = sess.Course;
+            if (sess.HoleIndex >= course.Holes.Length)
             {
                 int finalVsPar = sess.TotalStrokes - sess.TotalParCompleted;
                 float completionSec = (sess.CourseStartTime > 0f)
@@ -2082,24 +2110,25 @@ namespace PuckUltimateFrisbeeMod
                 string timeStr = completionSec > 0f ? FormatDuration(completionSec) : "--";
                 string uname = string.IsNullOrEmpty(player.Username) ? "Player" : player.Username;
 
-                bool newBestScore = (finalVsPar < RecordBestGolfVsPar) ||
-                                    (finalVsPar == RecordBestGolfVsPar && completionSec > 0f &&
-                                     (RecordBestGolfTimeSeconds <= 0f || completionSec < RecordBestGolfTimeSeconds));
+                GolfCourseRecord record = GolfRecords[course.Id];
+                bool newBestScore = (finalVsPar < record.BestVsPar) ||
+                                    (finalVsPar == record.BestVsPar && completionSec > 0f &&
+                                     (record.BestSeconds <= 0f || completionSec < record.BestSeconds));
 
                 bool newFastestTime = completionSec > 0f &&
-                                      (RecordFastestGolfSeconds <= 0f || completionSec < RecordFastestGolfSeconds);
+                                      (record.FastestSeconds <= 0f || completionSec < record.FastestSeconds);
 
                 if (newBestScore)
                 {
-                    RecordBestGolfVsPar = finalVsPar;
-                    RecordBestGolfTimeSeconds = completionSec;
-                    RecordBestGolfHolder = uname;
+                    record.BestVsPar = finalVsPar;
+                    record.BestSeconds = completionSec;
+                    record.BestHolder = uname;
                 }
                 if (newFastestTime)
                 {
-                    RecordFastestGolfSeconds = completionSec;
-                    RecordFastestGolfVsPar = finalVsPar;
-                    RecordFastestGolfHolder = uname;
+                    record.FastestSeconds = completionSec;
+                    record.FastestVsPar = finalVsPar;
+                    record.FastestHolder = uname;
                 }
                 if (newBestScore || newFastestTime)
                 {
@@ -2114,25 +2143,33 @@ namespace PuckUltimateFrisbeeMod
 
                 ServerBroadcastTelemetryCard(
                     "DISC GOLF COMPLETE!",
-                    $"{uname} finished {CourseHoles.Length} holes at {vsParStr} in {timeStr} ({sess.TotalStrokes} strokes)!{recTag}",
+                    $"{uname} finished the {course.Name} at {vsParStr} in {timeStr} ({sess.TotalStrokes} strokes)!{recTag}",
                     (newBestScore || newFastestTime) ? "#f1c40f" : "#2ecc71");
 
+                // A round in the park ends back at the stadium, the short course starts over
+                if (course.InPark)
+                {
+                    ServerLeaveGolf(player, sess);
+                    return;
+                }
                 sess.HoleIndex = 0;
                 sess.TotalStrokes = 0;
                 sess.TotalParCompleted = 0;
                 sess.CourseStartTime = -1f;
+                Array.Clear(sess.Scores, 0, sess.Scores.Length);
             }
 
             SetupPlayerAtCurrentTee(player, sess);
             ServerSendDiscGolfState(player.OwnerClientId, sess);
             ServerBroadcastAllGolfVisuals();
 
-            DiscGolfHole h = CourseHoles[sess.HoleIndex];
-            float holeDist = Vector2.Distance(new Vector2(h.TeePos.x, h.TeePos.z), new Vector2(h.BasketPos.x, h.BasketPos.z));
+            DiscGolfHole h = sess.Hole;
+            int number = course.NumberOf(sess.HoleIndex);
+            string of = number == sess.HoleIndex + 1 ? $"/{course.Holes.Length}" : "";
             ServerSendTelemetryCard(
                 player.OwnerClientId,
-                $"HOLE {sess.HoleIndex + 1}/{CourseHoles.Length}: {h.Name.ToUpper()}",
-                $"Par {h.Par} • {holeDist:F0}m{(h.BasketHeight > 2f ? " • Elevated Basket!" : "")}",
+                $"HOLE {number}{of}: {h.Name.ToUpper()}",
+                $"Par {h.Par} • {h.Length:F0}m{(h.BasketHeight > 2f ? " • Elevated Basket!" : "")}",
                 "#" + ColorUtility.ToHtmlStringRGB(sess.DiscColor));
         }
 
@@ -2239,10 +2276,12 @@ namespace PuckUltimateFrisbeeMod
                 : -1f;
             bool timerRunning = sess != null && sess.Active && sess.CourseStartTime > 0f && sess.NextHoleAdvanceAt < 0f;
 
-            using (var writer = new FastBufferWriter(160, Allocator.Temp))
+            using (var writer = new FastBufferWriter(200, Allocator.Temp))
             {
                 writer.WriteValueSafe(OpServerDiscGolfState);
                 writer.WriteValueSafe(sess != null && sess.Active);
+                writer.WriteValueSafe(sess != null ? sess.CourseId : (byte)0);
+                WriteScores(writer, sess != null ? sess.Scores : null);
                 writer.WriteValueSafe(sess != null ? sess.HoleIndex : 0);
                 writer.WriteValueSafe(sess != null ? sess.HoleStrokes : 0);
                 writer.WriteValueSafe(sess != null ? (sess.TotalStrokes - sess.TotalParCompleted) : 0);
@@ -2296,13 +2335,17 @@ namespace PuckUltimateFrisbeeMod
                 activeList.Add(new ActiveGolferVisual
                 {
                     ClientId = kvp.Key,
-                    HoleIndex = Mathf.Clamp(sess.HoleIndex, 0, CourseHoles.Length - 1),
+                    CourseId = sess.CourseId,
+                    HoleIndex = Mathf.Clamp(sess.HoleIndex, 0, sess.Course.Holes.Length - 1),
                     Color = sess.DiscColor,
-                    PlayerName = uname
+                    PlayerName = uname,
+                    VsPar = sess.TotalStrokes - sess.TotalParCompleted,
+                    HoleStrokes = sess.HoleStrokes,
+                    Scores = sess.Scores
                 });
             }
 
-            using (var writer = new FastBufferWriter(1024, Allocator.Temp))
+            using (var writer = new FastBufferWriter(1024, Allocator.Temp, 4096))
             {
                 writer.WriteValueSafe(OpServerAllGolfVisuals);
                 byte count = (byte)Mathf.Min(activeList.Count, 24);
@@ -2311,13 +2354,18 @@ namespace PuckUltimateFrisbeeMod
                 {
                     var g = activeList[i];
                     writer.WriteValueSafe(g.ClientId);
+                    writer.WriteValueSafe(g.CourseId);
                     writer.WriteValueSafe((byte)g.HoleIndex);
                     writer.WriteValueSafe(g.Color.r);
                     writer.WriteValueSafe(g.Color.g);
                     writer.WriteValueSafe(g.Color.b);
                     writer.WriteValueSafe(g.PlayerName);
+                    writer.WriteValueSafe((short)g.VsPar);
+                    writer.WriteValueSafe((byte)Mathf.Clamp(g.HoleStrokes, 0, 255));
+                    WriteScores(writer, g.Scores);
                 }
-                nm.CustomMessagingManager.SendNamedMessageToAll(WarmupMessageName, writer, NetworkDelivery.Reliable);
+                // A full field of golfers does not fit into one packet
+                nm.CustomMessagingManager.SendNamedMessageToAll(WarmupMessageName, writer, NetworkDelivery.ReliableFragmentedSequenced);
             }
         }
 
@@ -2407,12 +2455,7 @@ namespace PuckUltimateFrisbeeMod
                 writer.WriteValueSafe(RecordLongestLayoutHolder ?? "");
                 writer.WriteValueSafe(RecordBestRallyStreak);
                 writer.WriteValueSafe(RecordBestRallyHolders ?? "");
-                writer.WriteValueSafe(RecordBestGolfVsPar);
-                writer.WriteValueSafe(RecordBestGolfTimeSeconds);
-                writer.WriteValueSafe(RecordBestGolfHolder ?? "");
-                writer.WriteValueSafe(RecordFastestGolfSeconds);
-                writer.WriteValueSafe(RecordFastestGolfVsPar);
-                writer.WriteValueSafe(RecordFastestGolfHolder ?? "");
+                WriteGolfRecords(writer);
                 nm.CustomMessagingManager.SendNamedMessageToAll(WarmupMessageName, writer, NetworkDelivery.Reliable);
             }
         }
@@ -2434,13 +2477,13 @@ namespace PuckUltimateFrisbeeMod
     // =========================================================================
     // CLIENT RUNNER: INPUTS, BASKET/JACKPOT VISUALS, DISC TINTING, TRAILS & HUD
     // =========================================================================
-    public class UltimateWarmupClientController : MonoBehaviour
+    public partial class UltimateWarmupClientController : MonoBehaviour
     {
         private class HoleVisualInstance
         {
+            public DiscGolfHole Hole;
             public GameObject BasketRoot;
             public GameObject TeePadObj;
-            public Transform ChainsTf;
             public bool IsLocalHole;
             public Color32 AccentColor;
             public string RemoteLabel;
@@ -2491,6 +2534,8 @@ namespace PuckUltimateFrisbeeMod
             CleanupAllTrails();
             ClearAllDiscTints();
             if (_whiteTex != null) Destroy(_whiteTex);
+            if (_dotTex != null) Destroy(_dotTex);
+            if (_arrowTex != null) Destroy(_arrowTex);
         }
 
         private static bool IsTypingOrUiBlocking()
@@ -2527,10 +2572,13 @@ namespace PuckUltimateFrisbeeMod
                 if (_jackpotZoneRingObj != null) DestroyJackpotZoneVisual();
                 if (_discTrails.Count > 0) CleanupAllTrails();
                 if (_appliedDiscTints.Count > 0) ClearAllDiscTints();
+                _picking = false;
+                _cardOpen = false;
+                _resultUntil = -1f;
                 return;
             }
 
-            if (!IsTypingOrUiBlocking())
+            if (!IsTypingOrUiBlocking() && !GolfKeys())
             {
                 if (UltimateKeybindManager.WasPressedThisFrame(UltimateBindAction.RecallDisc))
                 {
@@ -2541,15 +2589,11 @@ namespace PuckUltimateFrisbeeMod
                     float camPitch = Camera.main != null ? NormalizePitch(Camera.main.transform.eulerAngles.x) : 0f;
                     UltimateWarmupPlayground.ClientRequestAutoPass(UltimateWarmupPlayground.ClientSelectedPassMode, camPitch);
                 }
-                else if (UltimateKeybindManager.WasPressedThisFrame(UltimateBindAction.ToggleDiscGolf))
-                {
-                    UltimateWarmupPlayground.ClientRequestToggleDiscGolf();
-                }
-                else if (Keyboard.current != null && Keyboard.current.jKey.wasPressedThisFrame)
+                else if (UltimateKeybindManager.WasPressedThisFrame(UltimateBindAction.ToggleJackpot))
                 {
                     UltimateWarmupPlayground.ClientRequestToggleJackpot();
                 }
-                else if (Keyboard.current != null && Keyboard.current.vKey.wasPressedThisFrame)
+                else if (UltimateKeybindManager.WasPressedThisFrame(UltimateBindAction.CyclePassMode))
                 {
                     int next = ((int)UltimateWarmupPlayground.ClientSelectedPassMode + 1) % 4;
                     UltimateWarmupPlayground.ClientSelectedPassMode = (WarmupAutoPassMode)next;
@@ -2630,27 +2674,24 @@ namespace PuckUltimateFrisbeeMod
             {
                 _lastVisualsVersion = UltimateWarmupPlayground.ClientGolfVisualsVersion;
                 RebuildAllCourseVisuals();
-            }
-
-            foreach (var vis in _activeHoleVisuals.Values)
-            {
-                if (vis != null && vis.ChainsTf != null)
-                {
-                    vis.ChainsTf.Rotate(Vector3.up, 38f * Time.deltaTime, Space.Self);
-                }
+                WatchGolfRound();
             }
         }
+
+        // The park courses share their baskets, so a hole of the full 18 is the same as one of the nines
+        private static int HoleKey(DiscGolfHole hole, int holeIdx) => hole.InPark ? 100 + hole.Number : holeIdx;
 
         private void RebuildAllCourseVisuals()
         {
             ulong localCid = NetworkManager.Singleton != null ? NetworkManager.Singleton.LocalClientId : ulong.MaxValue;
 
-            var desiredHoles = new Dictionary<int, (bool isLocal, Color32 color, List<string> remoteNames)>();
+            var desiredHoles = new Dictionary<int, (DiscGolfHole hole, int number, bool isLocal, Color32 color, List<string> remoteNames)>();
 
             if (UltimateWarmupPlayground.ClientGolfActive)
             {
                 int myHole = UltimateWarmupPlayground.ClientGolfHoleIndex;
-                desiredHoles[myHole] = (true, UltimateWarmupPlayground.ClientGolfDiscColor, new List<string>());
+                DiscGolfHole mine = UltimateDiscGolfCourses.GetHole(UltimateWarmupPlayground.ClientGolfCourseId, myHole);
+                desiredHoles[HoleKey(mine, myHole)] = (mine, mine.InPark ? mine.Number : myHole + 1, true, UltimateWarmupPlayground.ClientGolfDiscColor, new List<string>());
             }
 
             var golfers = UltimateWarmupPlayground.ClientActiveGolfers;
@@ -2659,14 +2700,16 @@ namespace PuckUltimateFrisbeeMod
                 var g = golfers[i];
                 if (g.ClientId == localCid) continue;
 
-                if (!desiredHoles.TryGetValue(g.HoleIndex, out var entry))
+                DiscGolfHole theirs = UltimateDiscGolfCourses.GetHole(g.CourseId, g.HoleIndex);
+                int key = HoleKey(theirs, g.HoleIndex);
+                if (!desiredHoles.TryGetValue(key, out var entry))
                 {
-                    desiredHoles[g.HoleIndex] = (false, g.Color, new List<string> { g.PlayerName });
+                    desiredHoles[key] = (theirs, UltimateDiscGolfCourses.Get(g.CourseId).NumberOf(g.HoleIndex), false, g.Color, new List<string> { g.PlayerName });
                 }
                 else
                 {
                     entry.remoteNames.Add(g.PlayerName);
-                    desiredHoles[g.HoleIndex] = entry;
+                    desiredHoles[key] = entry;
                 }
             }
 
@@ -2687,7 +2730,7 @@ namespace PuckUltimateFrisbeeMod
                 bool isLocal = kvp.Value.isLocal;
                 Color32 col = kvp.Value.color;
                 string remoteLabel = kvp.Value.remoteNames.Count > 0
-                    ? string.Join(", ", kvp.Value.remoteNames.Take(2)) + (kvp.Value.remoteNames.Count > 2 ? "+" : "") + $" • H{hIdx + 1}"
+                    ? string.Join(", ", kvp.Value.remoteNames.Take(2)) + (kvp.Value.remoteNames.Count > 2 ? "+" : "") + $" • H{kvp.Value.number}"
                     : "";
 
                 if (_activeHoleVisuals.TryGetValue(hIdx, out var existing))
@@ -2704,75 +2747,65 @@ namespace PuckUltimateFrisbeeMod
                     DestroySingleHoleVisual(existing);
                 }
 
-                _activeHoleVisuals[hIdx] = BuildSingleHoleVisual(hIdx, isLocal, col, remoteLabel);
+                _activeHoleVisuals[hIdx] = BuildSingleHoleVisual(kvp.Value.hole, kvp.Value.number, isLocal, col, remoteLabel);
             }
         }
 
-        private HoleVisualInstance BuildSingleHoleVisual(int holeIdx, bool isLocalHole, Color32 accent32, string remoteLabel)
+        /// <summary>On the field the basket only stands there while someone plays its hole. The park has its own.</summary>
+        private HoleVisualInstance BuildSingleHoleVisual(DiscGolfHole hole, int number, bool isLocalHole, Color32 accent32, string remoteLabel)
         {
-            var hole = UltimateWarmupPlayground.CourseHoles[Mathf.Clamp(holeIdx, 0, UltimateWarmupPlayground.CourseHoles.Length - 1)];
-            float groundY = Level_GrassStadiumSetup_Patch.VisualGroundSurfaceY;
+            float groundY = hole.InPark ? hole.BasketPos.y : Level_GrassStadiumSetup_Patch.VisualGroundSurfaceY;
             Color accent = accent32;
 
-            var basketRoot = new GameObject($"WarmupDiscGolfBasket_H{holeIdx + 1}");
+            var basketRoot = new GameObject($"WarmupDiscGolfBasket_H{number}");
             basketRoot.transform.position = new Vector3(hole.BasketPos.x, groundY, hole.BasketPos.z);
-
-            float centerH = hole.BasketHeight;
-            float topBandY = centerH + 0.58f;
-            float trayY = Mathf.Max(0.45f, centerH - 0.52f);
-
-            CreatePart(basketRoot.transform, "Pole", PrimitiveType.Cylinder,
-                new Vector3(0f, topBandY * 0.5f, 0f),
-                new Vector3(0.09f, topBandY * 0.5f, 0.09f),
-                new Color(0.82f, 0.86f, 0.90f));
-
-            CreatePart(basketRoot.transform, "Tray", PrimitiveType.Cylinder,
-                new Vector3(0f, trayY, 0f),
-                new Vector3(1.55f, 0.12f, 1.55f),
-                new Color(0.95f, 0.78f, 0.12f));
-
-            CreatePart(basketRoot.transform, "TopBand", PrimitiveType.Cylinder,
-                new Vector3(0f, topBandY, 0f),
-                new Vector3(1.50f, 0.14f, 1.50f),
-                accent);
-
-            var chainsRoot = new GameObject("Chains");
-            chainsRoot.transform.SetParent(basketRoot.transform, false);
-            chainsRoot.transform.localPosition = new Vector3(0f, centerH, 0f);
-
-            float chainHalfH = (topBandY - trayY) * 0.45f;
-            for (int i = 0; i < 8; i++)
-            {
-                float ang = i * (Mathf.PI * 2f / 8f);
-                Vector3 pos = new Vector3(Mathf.Cos(ang) * 0.44f, 0f, Mathf.Sin(ang) * 0.44f);
-                CreatePart(chainsRoot.transform, $"Chain_{i}", PrimitiveType.Cylinder,
-                    pos, new Vector3(0.055f, chainHalfH, 0.055f),
-                    Color.Lerp(Color.white, accent, 0.55f));
-            }
+            if (!hole.InPark)
+                UltimateBasketView.Create(basketRoot.transform, basketRoot.transform.position, hole.BasketHeight, accent, number.ToString());
 
             GameObject teePad = null;
             if (isLocalHole)
             {
+                float half = hole.InPark ? 9f : 5.5f;
                 CreatePart(basketRoot.transform, "Beacon", PrimitiveType.Cylinder,
-                    new Vector3(0f, topBandY + 5.5f, 0f),
-                    new Vector3(0.10f, 5.5f, 0.10f),
+                    new Vector3(0f, hole.BasketHeight + ParkProps.PlateHeight + ParkProps.PlateTall * 0.5f + 0.15f + half, 0f),
+                    new Vector3(0.10f, half, 0.10f),
                     accent);
 
-                teePad = CreatePart(null, $"WarmupDiscGolfTeePad_H{holeIdx + 1}", PrimitiveType.Cylinder,
-                    new Vector3(hole.TeePos.x, groundY + 0.02f, hole.TeePos.z),
-                    new Vector3(2.2f, 0.02f, 2.2f),
-                    new Color(0.18f, 0.85f, 0.45f));
+                if (!hole.InPark)
+                    teePad = CreatePart(null, $"WarmupDiscGolfTeePad_H{number}", PrimitiveType.Cylinder,
+                        new Vector3(hole.TeePos.x, groundY + 0.02f, hole.TeePos.z),
+                        new Vector3(2.2f, 0.02f, 2.2f),
+                        new Color(0.18f, 0.85f, 0.45f));
             }
 
             return new HoleVisualInstance
             {
+                Hole = hole,
                 BasketRoot = basketRoot,
                 TeePadObj = teePad,
-                ChainsTf = chainsRoot.transform,
                 IsLocalHole = isLocalHole,
                 AccentColor = accent32,
                 RemoteLabel = remoteLabel
             };
+        }
+
+        // One material per colour: parts come and go with every hole
+        private static readonly Dictionary<Color32, Material> _partMaterials = new Dictionary<Color32, Material>();
+
+        private static Material PartMaterial(Color color)
+        {
+            if (_partMaterials.TryGetValue(color, out Material mat) && mat != null) return mat;
+            Material tpl = UltimateAssetLoader.GetNativeTemplateMaterial();
+            mat = tpl != null ? new Material(tpl) : new Material(Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard"));
+            mat.color = color;
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", color);
+            if (mat.HasProperty("_EmissionColor"))
+            {
+                mat.EnableKeyword("_EMISSION");
+                mat.SetColor("_EmissionColor", color * 0.35f);
+            }
+            _partMaterials[color] = mat;
+            return mat;
         }
 
         private static GameObject CreatePart(Transform parent, string name, PrimitiveType type, Vector3 localPos, Vector3 scale, Color color)
@@ -2789,16 +2822,7 @@ namespace PuckUltimateFrisbeeMod
             var rend = go.GetComponent<Renderer>();
             if (rend != null)
             {
-                Material tpl = UltimateAssetLoader.GetNativeTemplateMaterial();
-                Material mat = tpl != null ? new Material(tpl) : new Material(Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard"));
-                mat.color = color;
-                if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", color);
-                if (mat.HasProperty("_EmissionColor"))
-                {
-                    mat.EnableKeyword("_EMISSION");
-                    mat.SetColor("_EmissionColor", color * 0.35f);
-                }
-                rend.sharedMaterial = mat;
+                rend.sharedMaterial = PartMaterial(color);
                 rend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             }
             return go;
@@ -2916,7 +2940,8 @@ namespace PuckUltimateFrisbeeMod
                 bool hasState = UltimateNetworkSync.ClientDiscStates.TryGetValue(netId, out var st);
                 bool isHeld = hasState && st.HolderClientId != ulong.MaxValue;
 
-                bool airborne = !isHeld && curPos.y > 0.14f && (movedSq > 0.00025f || (tr.emitting && curPos.y > 0.22f));
+                float height = curPos.y - UltimatePark.FloorUnder(curPos);
+                bool airborne = !isHeld && height > 0.14f && (movedSq > 0.00025f || (tr.emitting && height > 0.22f));
                 if (tr.emitting != airborne)
                 {
                     tr.emitting = airborne;
@@ -3127,7 +3152,7 @@ namespace PuckUltimateFrisbeeMod
                 fontStyle = FontStyle.Bold,
                 alignment = TextAnchor.MiddleLeft,
                 wordWrap = false,
-                normal = { textColor = new Color32(150, 186, 232, 255) }
+                normal = { textColor = Color.white }
             };
 
             _keycapStyle = new GUIStyle(GUI.skin.label)
@@ -3281,14 +3306,18 @@ namespace PuckUltimateFrisbeeMod
         private void OnGUI()
         {
             if (!UltimateRulesManager.IsWarmup || UltimateCustomizationUI.PanelOpen) return;
+            if (Event.current.type != EventType.Repaint) return;
 
             float uiScale = GetHudScale();
             EnsureStyles(uiScale);
+            EnsureGolfStyles(uiScale);
 
-            float panelBottomY = DrawWarmupLobbyBanner(uiScale);
-            DrawRightSideToasts(panelBottomY + Mathf.Round(12f * uiScale), uiScale);
-            DrawDiscGolfWaypoint(uiScale);
+            // What marks a place in the world goes under the cards
+            DrawGolfWaypoints(uiScale);
             DrawJackpotZoneWaypoint(uiScale);
+            _panelBottom = DrawWarmupLobbyBanner(uiScale);
+            DrawRightSideToasts(_panelBottom + Mathf.Round(12f * uiScale), uiScale);
+            DrawScorecard(uiScale);
         }
 
         private float DrawWarmupLobbyBanner(float uiScale)
@@ -3297,6 +3326,7 @@ namespace PuckUltimateFrisbeeMod
             string recallKey = UltimateKeybindManager.GetDisplayLabel(UltimateBindAction.RecallDisc);
             string passKey = UltimateKeybindManager.GetDisplayLabel(UltimateBindAction.AutoPass);
             string golfKey = UltimateKeybindManager.GetDisplayLabel(UltimateBindAction.ToggleDiscGolf);
+            string jackpotKey = UltimateKeybindManager.GetDisplayLabel(UltimateBindAction.ToggleJackpot);
             string passMode = UltimateWarmupPlayground.ClientSelectedPassMode.ToString().ToUpper();
 
             float cardW = Mathf.Round(396f * uiScale);
@@ -3325,21 +3355,7 @@ namespace PuckUltimateFrisbeeMod
                     $"<color=#9BB8DB>Best Rally:</color>  <color=#FFD54F><b>{UltimateWarmupPlayground.RecordBestRallyStreak}</b></color> " +
                     $"<color=#D8E6F8>({UltimateWarmupPlayground.RecordBestRallyHolders})</color>");
             }
-            if (UltimateWarmupPlayground.RecordBestGolfVsPar < 900)
-            {
-                string bestTimePart = UltimateWarmupPlayground.RecordBestGolfTimeSeconds > 0f
-                    ? $" • {UltimateWarmupPlayground.FormatDuration(UltimateWarmupPlayground.RecordBestGolfTimeSeconds)}"
-                    : "";
-                recLines.Add(
-                    $"<color=#9BB8DB>Best Golf:</color>  <color=#69F0AE><b>{UltimateWarmupPlayground.FormatScoreVsPar(UltimateWarmupPlayground.RecordBestGolfVsPar)}</b></color>" +
-                    $"<color=#D8E6F8>{bestTimePart} ({UltimateWarmupPlayground.RecordBestGolfHolder})</color>");
-            }
-            if (UltimateWarmupPlayground.RecordFastestGolfSeconds > 0f)
-            {
-                recLines.Add(
-                    $"<color=#9BB8DB>Fastest Golf:</color>  <color=#4FC3F7><b>{UltimateWarmupPlayground.FormatDuration(UltimateWarmupPlayground.RecordFastestGolfSeconds)}</b></color> " +
-                    $"<color=#D8E6F8>({UltimateWarmupPlayground.FormatScoreVsPar(UltimateWarmupPlayground.RecordFastestGolfVsPar)}, {UltimateWarmupPlayground.RecordFastestGolfHolder})</color>");
-            }
+            if (!_picking) AddGolfRecords(recLines);
 
             float recordsBlockH = 0f;
             var recHeights = new List<float>(recLines.Count);
@@ -3357,13 +3373,11 @@ namespace PuckUltimateFrisbeeMod
             // Prepare mode-specific header & body measurements
             bool inGolf = UltimateWarmupPlayground.ClientGolfActive;
             bool inJackpot = !inGolf && UltimateWarmupPlayground.ClientLocalInJackpot;
+            bool picking = !inGolf && _picking;
 
             string headerLeft;
             string headerRight;
             Color barCol;
-
-            string golfInfoRich = "";
-            float golfInfoH = 0f;
 
             string jackpotStatusRich = "";
             float jackpotStatusH = 0f;
@@ -3379,11 +3393,6 @@ namespace PuckUltimateFrisbeeMod
 
             if (inGolf)
             {
-                var h = UltimateWarmupPlayground.CourseHoles[UltimateWarmupPlayground.ClientGolfHoleIndex];
-                string scoreStr = UltimateWarmupPlayground.FormatScoreVsPar(UltimateWarmupPlayground.ClientGolfTotalVsPar);
-                string scoreHex = UltimateWarmupPlayground.ClientGolfTotalVsPar < 0 ? "#69F0AE"
-                    : (UltimateWarmupPlayground.ClientGolfTotalVsPar == 0 ? "#4FC3F7" : "#FF8A65");
-
                 string timerStr;
                 if (UltimateWarmupPlayground.ClientGolfElapsedBase >= 0f)
                 {
@@ -3397,18 +3406,18 @@ namespace PuckUltimateFrisbeeMod
                     timerStr = "0:00.0";
                 }
 
-                headerLeft = $"DISC GOLF  •  HOLE {UltimateWarmupPlayground.ClientGolfHoleIndex + 1}/{UltimateWarmupPlayground.CourseHoles.Length}";
+                DiscGolfCourse course = UltimateDiscGolfCourses.Get(UltimateWarmupPlayground.ClientGolfCourseId);
+                headerLeft = $"{course.Name.ToUpper()}  •  {UltimateWarmupPlayground.ClientGolfHoleIndex + 1}/{course.Holes.Length}";
                 headerRight = timerStr;
                 barCol = (Color)UltimateWarmupPlayground.ClientGolfDiscColor;
-
-                string elevTag = h.BasketHeight > 2f ? "  <color=#FFD54F><b>[ELEVATED]</b></color>" : "";
-                golfInfoRich =
-                    $"<b>{h.Name}</b>{elevTag}\n" +
-                    $"<color=#9BB8DB>Par</color> <b>{h.Par}</b>   •   <color=#9BB8DB>Stroke</color> <b>{UltimateWarmupPlayground.ClientGolfHoleStrokes}</b>   •   " +
-                    $"<color=#9BB8DB>Total</color> <color={scoreHex}><b>{scoreStr}</b></color>";
-                golfInfoH = _bodyRichStyle.CalcHeight(new GUIContent(golfInfoRich), contentW);
-
-                bodyH = golfInfoH + Mathf.Round(8f * uiScale) + keyRowH;
+                bodyH = DrawGolfHole(contentX, 0f, contentW, uiScale, barCol, false);
+            }
+            else if (picking)
+            {
+                headerLeft = "DISC GOLF";
+                headerRight = "CHOOSE A COURSE";
+                barCol = GolfGreen;
+                bodyH = DrawCoursePicker(contentX, 0f, contentW, uiScale, false);
             }
             else if (inJackpot)
             {
@@ -3444,7 +3453,7 @@ namespace PuckUltimateFrisbeeMod
                 barCol = new Color32(74, 168, 255, 255);
 
                 passHintRich =
-                    $"<color=#9BB8DB>Press</color> <color=#FFFFFF><b>[V]</b></color> <color=#9BB8DB>to cycle Auto-Pass mode:</color> " +
+                    $"<color=#9BB8DB>Press</color> <color=#FFFFFF><b>[{UltimateKeybindManager.GetDisplayLabel(UltimateBindAction.CyclePassMode)}]</b></color> <color=#9BB8DB>to cycle Auto-Pass mode:</color> " +
                     $"<color=#4FC3F7><b>{passMode}</b></color>";
                 passHintH = _recordRowStyle.CalcHeight(new GUIContent(passHintRich), contentW);
 
@@ -3467,7 +3476,7 @@ namespace PuckUltimateFrisbeeMod
             DrawRect(headerStrip, new Color(barCol.r, barCol.g, barCol.b, 0.22f));
             DrawRect(new Rect(headerStrip.x, headerStrip.yMax - 1f, headerStrip.width, 1f), new Color(barCol.r, barCol.g, barCol.b, 0.45f));
 
-            float tagW = Mathf.Round(116f * uiScale);
+            float tagW = Mathf.Round((picking ? 160f : 116f) * uiScale);
             Rect headerLeftRect = new Rect(contentX, cardRect.y, contentW - tagW - Mathf.Round(6f * uiScale), headerH);
             Rect headerRightRect = new Rect(contentX + contentW - tagW, cardRect.y, tagW, headerH);
             DrawShadowLabel(headerLeftRect, headerLeft, _bannerHeaderStyle, 1f, Color.white);
@@ -3478,12 +3487,11 @@ namespace PuckUltimateFrisbeeMod
             // Draw mode-specific body
             if (inGolf)
             {
-                GUI.Label(new Rect(contentX, curY, contentW, golfInfoH + 2f), golfInfoRich, _bodyRichStyle);
-                curY += golfInfoH + Mathf.Round(8f * uiScale);
-
-                DrawKeyActionCell(new Rect(contentX, curY, halfColW, keyRowH), recallKey, "Warp to Lie", barCol, uiScale);
-                DrawKeyActionCell(new Rect(contentX + halfColW + colGap, curY, halfColW, keyRowH), golfKey, "Exit Golf", new Color(1f, 0.52f, 0.36f), uiScale);
-                curY += keyRowH;
+                curY += DrawGolfHole(contentX, curY, contentW, uiScale, barCol, true);
+            }
+            else if (picking)
+            {
+                curY += DrawCoursePicker(contentX, curY, contentW, uiScale, true);
             }
             else if (inJackpot)
             {
@@ -3520,12 +3528,12 @@ namespace PuckUltimateFrisbeeMod
                     curY += jackpotRowH + (i < jackpotBoardCount - 1 ? Mathf.Round(4f * uiScale) : Mathf.Round(8f * uiScale));
                 }
 
-                DrawKeyActionCell(new Rect(contentX, curY, contentW, keyRowH), "J", "Leave Jackpot Arena", new Color(1f, 0.52f, 0.36f), uiScale);
+                DrawKeyActionCell(new Rect(contentX, curY, contentW, keyRowH), jackpotKey, "Leave Jackpot Arena", new Color(1f, 0.52f, 0.36f), uiScale);
                 curY += keyRowH;
             }
             else
             {
-                DrawShadowLabel(new Rect(contentX, curY, contentW, sectionH), "WARMUP ACTIVITIES", _sectionLabelStyle, 1f, new Color(0.62f, 0.82f, 1f, 1f));
+                DrawShadowLabel(new Rect(contentX, curY, contentW, sectionH), "WARMUP ACTIVITIES", _sectionLabelStyle, 1f, Shown(0.55f, 0.75f, 0.95f));
                 curY += sectionH + Mathf.Round(5f * uiScale);
 
                 Color cyanAcc = new Color(0.28f, 0.85f, 1f);
@@ -3534,14 +3542,14 @@ namespace PuckUltimateFrisbeeMod
                 Color goldAcc = new Color(1f, 0.84f, 0.20f);
 
                 DrawKeyActionCell(new Rect(contentX, curY, halfColW, keyRowH), recallKey, "Recall Disc", cyanAcc, uiScale);
-                DrawKeyActionCell(new Rect(contentX + halfColW + colGap, curY, halfColW, keyRowH), passKey, $"Auto-Pass ({passMode})", blueAcc, uiScale);
+                DrawKeyActionCell(new Rect(contentX + halfColW + colGap, curY, halfColW, keyRowH), passKey, "Auto-Pass", blueAcc, uiScale);
                 curY += keyRowH + rowGap;
 
                 bool jackpotLive = UltimateWarmupPlayground.ClientJackpotActive;
-                DrawKeyActionCell(new Rect(contentX, curY, halfColW, keyRowH), golfKey, "18-Hole Golf", greenAcc, uiScale);
+                DrawKeyActionCell(new Rect(contentX, curY, halfColW, keyRowH), golfKey, "Disc Golf", greenAcc, uiScale);
                 DrawKeyActionCell(
                     new Rect(contentX + halfColW + colGap, curY, halfColW, keyRowH),
-                    "J",
+                    jackpotKey,
                     jackpotLive ? "Join Jackpot!" : "Jackpot 500",
                     goldAcc,
                     uiScale,
@@ -3559,7 +3567,7 @@ namespace PuckUltimateFrisbeeMod
                 DrawRect(new Rect(contentX, curY, contentW, 1f), new Color(1f, 1f, 1f, 0.16f));
                 curY += 1f + dividerPad;
 
-                DrawShadowLabel(new Rect(contentX, curY, contentW, sectionH), "SERVER RECORDS", _sectionLabelStyle, 1f, new Color(1f, 0.86f, 0.42f, 1f));
+                DrawShadowLabel(new Rect(contentX, curY, contentW, sectionH), "SERVER RECORDS", _sectionLabelStyle, 1f, Shown(0.92f, 0.78f, 0.36f));
                 curY += sectionH + Mathf.Round(3f * uiScale);
 
                 for (int i = 0; i < recLines.Count; i++)
@@ -3643,46 +3651,6 @@ namespace PuckUltimateFrisbeeMod
                 }
 
                 y += cardH + gapY;
-            }
-        }
-
-        private void DrawDiscGolfWaypoint(float uiScale)
-        {
-            if (_activeHoleVisuals.Count == 0 || Camera.main == null) return;
-
-            foreach (var kvp in _activeHoleVisuals)
-            {
-                int holeIdx = kvp.Key;
-                var vis = kvp.Value;
-                if (vis == null) continue;
-
-                var hole = UltimateWarmupPlayground.CourseHoles[holeIdx];
-                Vector3 pinWorld = new Vector3(hole.BasketPos.x, hole.BasketHeight + 1.35f, hole.BasketPos.z);
-                Vector3 screenPos = Camera.main.WorldToScreenPoint(pinWorld);
-                if (screenPos.z <= 0.1f) continue;
-
-                float dist = Vector3.Distance(Camera.main.transform.position, hole.BasketPos);
-                float guiX = screenPos.x;
-                float guiY = Screen.height - screenPos.y;
-
-                if (vis.IsLocalHole)
-                {
-                    float w = Mathf.Round(176f * uiScale);
-                    float h = Mathf.Round(26f * uiScale);
-                    Rect r = new Rect(guiX - w * 0.5f, guiY - h - 4f, w, h);
-                    DrawRect(r, new Color(0.05f, 0.07f, 0.11f, 0.82f));
-                    DrawBorder(r, new Color(1f, 0.86f, 0.25f, 0.75f), 1.5f);
-                    DrawShadowLabel(r, $"PIN • {dist:F0}m • PAR {hole.Par}", _waypointStyle, 1f, new Color(1f, 0.95f, 0.65f, 1f));
-                }
-                else if (dist <= 65f && !string.IsNullOrEmpty(vis.RemoteLabel))
-                {
-                    float w = Mathf.Clamp((vis.RemoteLabel.Length * 8.0f + 24f) * uiScale, 110f * uiScale, 220f * uiScale);
-                    float h = Mathf.Round(22f * uiScale);
-                    Rect r = new Rect(guiX - w * 0.5f, guiY - h - 4f, w, h);
-                    DrawRect(r, new Color(0.05f, 0.07f, 0.11f, 0.72f));
-                    DrawBorder(r, new Color(vis.AccentColor.r / 255f, vis.AccentColor.g / 255f, vis.AccentColor.b / 255f, 0.7f), 1f);
-                    DrawShadowLabel(r, vis.RemoteLabel, _remoteWaypointStyle, 1f, (Color)vis.AccentColor);
-                }
             }
         }
 

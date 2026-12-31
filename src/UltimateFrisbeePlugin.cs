@@ -115,6 +115,8 @@ namespace PuckUltimateFrisbeeMod
                 UltimateAudioManager.UnregisterNetwork();
                 UltimateSocialGestureManager.Dispose();
                 UltimateChatReminders.Dispose();
+                UltimatePark.Dispose();
+                UltimateFarSync.Reset();
                 // Do NOT unload the AssetBundle here; unloading destroys runtime shaders on reconnect!
                 _harmony?.UnpatchSelf();
                 ModLogger.Info("Ultimate Frisbee Mod Disabled!");

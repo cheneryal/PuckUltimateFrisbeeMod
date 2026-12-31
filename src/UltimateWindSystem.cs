@@ -1185,7 +1185,7 @@ namespace PuckUltimateFrisbeeMod
                 fontStyle = FontStyle.Bold
             };
             miniStyle.normal.textColor = new Color(0.8f, 0.85f, 0.9f, 0.65f);
-            GUI.Label(new Rect(dialCenter.x - 12f, dialCenter.y - dialRadius - 12f, 24f, 16f), "WIND", miniStyle);
+            GUI.Label(new Rect(dialCenter.x - 24f, dialCenter.y - dialRadius - 14f, 48f, 16f), "WIND", miniStyle);
 
             GUIStyle speedStyle = new GUIStyle(GUI.skin.label)
             {
@@ -2045,6 +2045,7 @@ namespace PuckUltimateFrisbeeMod
             Puck disc = UltimateNetworkSync.GetPreferredDiscForClient(localClientId);
             if (disc == null || !disc.IsSpawned || !disc.gameObject.activeInHierarchy) return;
             if (disc.IsReplay) return;
+            if (UltimateWarmupClientController.MarksGolfDisc(disc)) return;
 
             EnsureAssets();
 
@@ -2067,8 +2068,7 @@ namespace PuckUltimateFrisbeeMod
             float distance = Vector3.Distance(camPos, discPos);
             if (distance < 0.25f) return;
 
-            float groundY = Level_GrassStadiumSetup_Patch.VisualGroundSurfaceY;
-            float discHeight = Mathf.Max(0f, discPos.y - groundY);
+            float discHeight = Mathf.Max(0f, discPos.y - UltimatePark.SurfaceUnder(discPos, out _));
             bool isHeld = holderId != ulong.MaxValue;
             bool isAirborne = !isHeld && discHeight > 0.35f;
 

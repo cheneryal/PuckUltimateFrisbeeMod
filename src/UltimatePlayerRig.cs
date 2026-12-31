@@ -383,6 +383,7 @@ namespace PuckUltimateFrisbeeMod
         private bool _rightPlanted = true;
         private float _lastStepTime = -999f;
         private int _lastNormalizedHalfCycle = -1;
+        private UltimatePlayerIKBridge _ikBridge;
 
         public void Initialize(Player player, PlayerBody body, Movement movement)
         {
@@ -567,7 +568,8 @@ namespace PuckUltimateFrisbeeMod
                     flatForward = Vector3.ProjectOnPlane(_body.transform.up, Vector3.up);
                 if (flatForward.sqrMagnitude > 0.01f)
                 {
-                    Quaternion worldYawOnly = Quaternion.LookRotation(flatForward.normalized, Vector3.up);
+                    Quaternion worldYawOnly = UltimateFeet.AlongGround(_body.transform.position) *
+                                              Quaternion.LookRotation(flatForward.normalized, Vector3.up);
                     transform.rotation = Quaternion.Slerp(transform.rotation, worldYawOnly, Time.deltaTime * 18f);
                 }
             }
@@ -586,7 +588,8 @@ namespace PuckUltimateFrisbeeMod
         {
             if (UltimateFrisbeePlugin.IsHeadlessServer) return;
 
-            bool isGrounded = _body.IsGrounded && _body.transform.position.y < 0.65f;
+            Vector3 at = _body.transform.position;
+            bool isGrounded = _body.IsGrounded && at.y - UltimatePark.FloorUnder(at) < 0.65f;
             if (!isGrounded || isHoldingDisc || isFallenOrDiving || _smoothedSpeed < 0.35f)
             {
                 _leftPlanted = true;
@@ -609,8 +612,11 @@ namespace PuckUltimateFrisbeeMod
                 float unplantHeight = 0.16f * scaleY;  // ~0.211m
                 float plantHeight   = 0.11f * scaleY;  // ~0.145m
 
-                float leftLocalY = _body.transform.InverseTransformPoint(_leftFoot.position).y;
-                float rightLocalY = _body.transform.InverseTransformPoint(_rightFoot.position).y;
+                // Height above the animation's own floor, without what UltimateFeet adds
+                if (_ikBridge == null) _ikBridge = GetComponent<UltimatePlayerIKBridge>();
+                UltimateFeet feet = _ikBridge != null ? _ikBridge.Feet : null;
+                float leftLocalY = _body.transform.InverseTransformPoint(_leftFoot.position).y - (feet != null ? feet.LeftLift : 0f);
+                float rightLocalY = _body.transform.InverseTransformPoint(_rightFoot.position).y - (feet != null ? feet.RightLift : 0f);
 
                 if (leftLocalY > unplantHeight) _leftPlanted = false;
                 if (rightLocalY > unplantHeight) _rightPlanted = false;
@@ -676,8 +682,11 @@ namespace PuckUltimateFrisbeeMod
 
         private Renderer[] _allBodyRenderers;
 
+        public UltimateFeet Feet { get; private set; }
+
         public void Initialize(Player player, PlayerBody body)
         {
+            Feet = new UltimateFeet(transform);
             _animator = GetComponent<Animator>();
             _player = player;
             _body = body;
@@ -748,9 +757,10 @@ namespace PuckUltimateFrisbeeMod
             if (_player == null || _body == null) return;
 
             // 1. Hide 3rd-person body only when LocalPlayer is in 1st-person view
+            bool showBody = true;
             if (_player.IsLocalPlayer && _allBodyRenderers != null)
             {
-                bool showBody = !IsLocalPlayerInFirstPerson(_player, _body);
+                showBody = !IsLocalPlayerInFirstPerson(_player, _body);
                 for (int i = 0; i < _allBodyRenderers.Length; i++)
                 {
                     Renderer r = _allBodyRenderers[i];
@@ -760,6 +770,11 @@ namespace PuckUltimateFrisbeeMod
                     }
                 }
             }
+
+            // The athlete stands, crouches or lies on the ground, not in it or above it
+            bool isDown = _body.HasFallen || UltimateDiveMod.IsPlayerDiving(_player);
+            if (showBody) Feet?.Settle(_body, isDown);
+            else Feet?.Relax();
 
             // 2. Spine & Head Look Rotation
             if (_headBone != null && _spineBone != null && _player.PlayerInput != null)
@@ -792,6 +807,9 @@ namespace PuckUltimateFrisbeeMod
 
             // 3. Direct Two-Bone Arm IK toward the Stick/Hand Target
             SolveThrowingArmDirectIK(out _, out _);
+
+            // 4. Both feet on the ground
+            if (showBody) Feet?.Plant(_body, transform.forward, !isDown);
         }
 
         private void SolveThrowingArmDirectIK(out Vector3 finalPalmWorldPos, out Quaternion handAimRot)
@@ -924,6 +942,9 @@ namespace PuckUltimateFrisbeeMod
                     numberTf.localRotation = Quaternion.Euler(4.874f, 0f, 0f);
                     numberTf.localScale = new Vector3(0.9f, 0.8f, 1.0f);
                 }
+
+                // The letters lie on the shirt itself instead of floating behind it
+                athlete.AddComponent<UltimateJerseyPrint>().Initialize(body.transform, spineBone, usernameTf, numberTf);
             }
 
             // 4. Sync Skin & Hair Colors from the hidden vanilla PlayerHead, plus attach Animation & IK Bridges
