@@ -1347,20 +1347,6 @@ namespace PuckUltimateFrisbeeMod
             }
         }
 
-        // --- Q/E STRAFING, SKY-JUMP & LMB THROW CLUTCH STATES ---
-        internal static readonly Dictionary<ulong, sbyte> ClientStrafeState = new Dictionary<ulong, sbyte>();
-        internal static readonly Dictionary<ulong, bool> ClientThrowClutchHeld = new Dictionary<ulong, bool>();
-        internal static readonly Dictionary<ulong, float> LastCrouchTime = new Dictionary<ulong, float>();
-        internal static readonly Dictionary<ulong, float> LastSkyJumpTime = new Dictionary<ulong, float>();
-        internal static readonly Dictionary<ulong, bool> WasJumpingLastTick = new Dictionary<ulong, bool>();
-        internal static readonly Dictionary<ulong, float> LastGroundedTime = new Dictionary<ulong, float>();
-
-        public static float StrafeRunSpeed = 5.8f;
-        public static float StrafeSprintSpeed = 7.6f;
-        public static float StrafeResponsiveness = 18.0f;
-        public static float SkyJumpVerticalVelocity = 5.1f;
-        public static float SkyJumpStaminaCost = 0.12f;
-
         private static CustomMessagingManager _registeredCmm = null;
 
         public static void EnsureNetworkRegistered()
