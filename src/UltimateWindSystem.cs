@@ -1436,7 +1436,7 @@ namespace PuckUltimateFrisbeeMod
 
             _throwStatusStyle.normal.textColor = new Color(0.68f, 0.75f, 0.82f, 0.85f);
             GUI.Label(new Rect(panel.x + 172f, panel.y + 68f, 184f, 20f),
-                armed ? $"{cancelKey}: CANCEL" : $"WASD / {strafeKeys}: PIVOT",
+                armed ? $"{cancelKey}: CANCEL" : pivotHint,
                 _throwStatusStyle);
         }
 
@@ -1460,10 +1460,13 @@ namespace PuckUltimateFrisbeeMod
             string menuKey     = UltimateKeybindManager.GetDisplayLabel(UltimateBindAction.ToggleMenu);
             string throwKey    = UltimateKeybindManager.GetDisplayLabel(UltimateBindAction.Throw);
             string cancelKey   = UltimateKeybindManager.GetDisplayLabel(UltimateBindAction.CancelThrow);
-            string diveKey     = UltimateKeybindManager.GetDisplayLabel(UltimateBindAction.Dive);
             string strafeLeft  = UltimateKeybindManager.GetDisplayLabel(UltimateBindAction.StrafeLeft);
             string strafeRight = UltimateKeybindManager.GetDisplayLabel(UltimateBindAction.StrafeRight);
             string strafePair  = $"{strafeLeft} / {strafeRight}";
+            string turnLeft    = UltimateKeybindManager.GetDisplayLabel(UltimateBindAction.TurnLeft);
+            string turnRight   = UltimateKeybindManager.GetDisplayLabel(UltimateBindAction.TurnRight);
+            string turnPair    = $"{turnLeft} / {turnRight}";
+            bool isADStrafe    = strafeLeft == "A" && strafeRight == "D";
 
             // Base-game overrides: show mod override if set, otherwise show live Puck bind (or fallback)
             string sprintKey = UltimateKeybindManager.GetEffectiveDisplayLabel(UltimateBindAction.Sprint, "Shift");
@@ -1474,7 +1477,7 @@ namespace PuckUltimateFrisbeeMod
             _runningControls[0] = ("Sprint",            $"Hold {sprintKey}");
             _runningControls[1] = ("Layout Dive",       diveKey);
             _runningControls[2] = ("Sky Jump",          $"{crouchKey} + {jumpKey}");
-            _runningControls[3] = ("Strafe Run",        strafePair);
+            _runningControls[3] = ("Strafe / Steer",    $"{strafePair} · Mouse");
             _runningControls[4] = ("Wrist Angle",       "Scroll Wheel");
             _runningControls[5] = ("Track Disc",        $"Hold {trackKey}");
             _runningControls[6] = ("Customize / Binds", menuKey);
@@ -1484,7 +1487,7 @@ namespace PuckUltimateFrisbeeMod
             _holdingDiscControls[2] = ("Back / Forehand",    "Hand Left / Right");
             _holdingDiscControls[3] = ("IO / OI / Flip",     "Scroll Wheel");
             _holdingDiscControls[4] = ("Hammer / Scoober",   "Aim High / Flip");
-            _holdingDiscControls[5] = ("Pivot Lunge",        $"WASD / {strafePair}");
+            _holdingDiscControls[5] = ("Pivot / Turn",       isADStrafe ? $"WASD · {turnPair}" : $"{strafePair} · {turnPair}");
             _holdingDiscControls[6] = ("Customize / Binds",  menuKey);
         }
 

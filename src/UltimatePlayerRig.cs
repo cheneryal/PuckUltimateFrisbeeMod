@@ -474,15 +474,14 @@ namespace PuckUltimateFrisbeeMod
             bool isNetSprinting = _body.IsSprinting;
             bool isSprinting = isActuallyMoving && (isShiftHeldLocal || isNetSprinting || rawSpeed > 6.1f);
 
-            // 2. Determine Strafe Direction (-1f = Left/Q, +1f = Right/E)
+            // 2. Determine Strafe Direction (-1f = Left, +1f = Right)
             float targetStrafe = 0f;
             if (isActuallyMoving)
             {
-                if (_player.IsLocalPlayer && UnityEngine.InputSystem.Keyboard.current != null)
+                if (_player.IsLocalPlayer)
                 {
-                    var kb = UnityEngine.InputSystem.Keyboard.current;
-                    if (kb.qKey.isPressed) targetStrafe -= 1f;
-                    if (kb.eKey.isPressed) targetStrafe += 1f;
+                    if (UltimateKeybindManager.IsPressed(UltimateBindAction.StrafeLeft))  targetStrafe -= 1f;
+                    if (UltimateKeybindManager.IsPressed(UltimateBindAction.StrafeRight)) targetStrafe += 1f;
                 }
                 else if (UltimateDiveMod.ClientStrafeState.TryGetValue(_player.OwnerClientId, out sbyte syncedStrafe) && syncedStrafe != 0)
                 {

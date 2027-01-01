@@ -425,8 +425,10 @@ namespace PuckUltimateFrisbeeMod
             new KeybindRowInfo { Action = UltimateBindAction.Throw,       Title = "Throw (Hold & Release)", Description = "Hold to arm & whip, release to throw disc." },
             new KeybindRowInfo { Action = UltimateBindAction.CancelThrow, Title = "Cancel Throw / Fake",    Description = "Cancel an armed throw mid-windup." },
             new KeybindRowInfo { Action = UltimateBindAction.Dive,        Title = "Layout Dive",            Description = "Dive horizontally to catch or block." },
-            new KeybindRowInfo { Action = UltimateBindAction.StrafeLeft,  Title = "Strafe / Pivot Left",    Description = "Run left or lunge left around pivot foot." },
-            new KeybindRowInfo { Action = UltimateBindAction.StrafeRight, Title = "Strafe / Pivot Right",   Description = "Run right or lunge right around pivot foot." },
+            new KeybindRowInfo { Action = UltimateBindAction.StrafeLeft,  Title = "Strafe / Pivot Left",    Description = "Strafe left (FPS) or lunge left around pivot." },
+            new KeybindRowInfo { Action = UltimateBindAction.StrafeRight, Title = "Strafe / Pivot Right",   Description = "Strafe right (FPS) or lunge right around pivot." },
+            new KeybindRowInfo { Action = UltimateBindAction.TurnLeft,    Title = "Turn Body Left",         Description = "Rotate torso left (useful while holding disc)." },
+            new KeybindRowInfo { Action = UltimateBindAction.TurnRight,   Title = "Turn Body Right",        Description = "Rotate torso right (useful while holding disc)." },
             new KeybindRowInfo { Action = UltimateBindAction.ToggleHud,   Title = "Toggle Controls HUD",    Description = "Show or hide the bottom-right controls overlay." },
             new KeybindRowInfo { Action = UltimateBindAction.ToggleMenu,  Title = "Open / Close Mod Menu",  Description = "Toggle this Athlete & Keybinds window." }
         };
@@ -1192,11 +1194,11 @@ namespace PuckUltimateFrisbeeMod
             DrawRect(new Rect(x + 14f, y + 14f, 4f, 18f), Accent);
             GUI.Label(new Rect(x + 26f, y + 12f, colW - 40f, 22f), "ULTIMATE MECHANICS", _secStyle);
 
-            float rowY = y + 42f;
+            float rowY = y + 38f;
             for (int i = 0; i < ModMechanicRows.Length; i++)
             {
-                DrawKeybindRow(new Rect(x + 12f, rowY, colW - 24f, 47f), ModMechanicRows[i], isOverrideRow: false);
-                rowY += 52f;
+                DrawKeybindRow(new Rect(x + 12f, rowY, colW - 24f, 38f), ModMechanicRows[i], isOverrideRow: false);
+                rowY += 41f;
             }
 
             // The right column is a little wider: its warmup tools stand two in a row
@@ -1301,8 +1303,11 @@ namespace PuckUltimateFrisbeeMod
             bool hasOverride = isOverrideRow && UltimateKeybindManager.HasOverride(info.Action);
 
             float textW = isOverrideRow ? (rowRect.width - 186f) : (rowRect.width - 158f);
-            GUI.Label(new Rect(rowRect.x + 12f, rowRect.y + 5f, textW, 19f), info.Title, _bindTitleStyle);
-            GUI.Label(new Rect(rowRect.x + 12f, rowRect.y + 24f, textW, 19f), info.Description, _bindDescStyle);
+            float titleY = rowRect.height <= 40f ? 2f : 5f;
+            float descY  = rowRect.height <= 40f ? 19f : 24f;
+            float btnH   = rowRect.height <= 40f ? 26f : 29f;
+            GUI.Label(new Rect(rowRect.x + 12f, rowRect.y + titleY, textW, 18f), info.Title, _bindTitleStyle);
+            GUI.Label(new Rect(rowRect.x + 12f, rowRect.y + descY, textW, 17f), info.Description, _bindDescStyle);
 
             string btnLabel = isListening ? "PRESS KEY..." : UltimateKeybindManager.GetDisplayLabel(info.Action);
 

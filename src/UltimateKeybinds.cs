@@ -33,18 +33,24 @@ namespace PuckUltimateFrisbeeMod
         ToggleDiscGolf = 13,
         GolfScorecard = 14,
         ToggleJackpot = 15,
-        CyclePassMode = 16
+        CyclePassMode = 16,
+        TurnLeft = 17,
+        TurnRight = 18
     }
 
     [Serializable]
     public class UltimateKeybindConfig
     {
+        public int ConfigVersion = 2;
+
         // Mod-Native Defaults
         public string Throw       = "<Mouse>/leftButton";
         public string CancelThrow = "<Mouse>/rightButton";
         public string Dive        = "<Keyboard>/f";
-        public string StrafeLeft  = "<Keyboard>/q";
-        public string StrafeRight = "<Keyboard>/e";
+        public string StrafeLeft  = "<Keyboard>/a";
+        public string StrafeRight = "<Keyboard>/d";
+        public string TurnLeft    = "<Keyboard>/q";
+        public string TurnRight   = "<Keyboard>/e";
         public string ToggleHud   = "<Keyboard>/f1";
         public string ToggleMenu  = "<Keyboard>/f6";
 
@@ -54,21 +60,50 @@ namespace PuckUltimateFrisbeeMod
         public string Crouch      = "";
         public string Sprint      = "";
 
+        // Warmup Helpers
+        public string RecallDisc     = "<Keyboard>/r";
+        public string AutoPass       = "<Keyboard>/g";
+        public string ToggleDiscGolf = "<Keyboard>/h";
+        public string GolfScorecard  = "<Keyboard>/c";
+        public string ToggleJackpot  = "<Keyboard>/j";
+        public string CyclePassMode  = "<Keyboard>/b"; // V is the game's push-to-talk
+
         public static UltimateKeybindConfig CreateDefaults()
         {
             return new UltimateKeybindConfig();
         }
 
+        public bool MigrateIfNeeded()
+        {
+            if (ConfigVersion >= 2) return false;
+
+            // Auto-migrate legacy v0/v1 default Q/E strafe binds to FPS A/D strafe + Q/E turn
+            if (string.Equals(StrafeLeft, "<Keyboard>/q", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(StrafeRight, "<Keyboard>/e", StringComparison.OrdinalIgnoreCase))
+            {
+                StrafeLeft  = "<Keyboard>/a";
+                StrafeRight = "<Keyboard>/d";
+            }
+
+            if (string.IsNullOrWhiteSpace(TurnLeft))  TurnLeft  = "<Keyboard>/q";
+            if (string.IsNullOrWhiteSpace(TurnRight)) TurnRight = "<Keyboard>/e";
+
+            ConfigVersion = 2;
+            return true;
+        }
+
         public void EnsureModDefaultsPopulated()
         {
             var def = CreateDefaults();
-            if (string.IsNullOrWhiteSpace(Throw))       Throw       = def.Throw;
-            if (string.IsNullOrWhiteSpace(CancelThrow)) CancelThrow = def.CancelThrow;
-            if (string.IsNullOrWhiteSpace(Dive))        Dive        = def.Dive;
-            if (string.IsNullOrWhiteSpace(StrafeLeft))  StrafeLeft  = def.StrafeLeft;
-            if (string.IsNullOrWhiteSpace(StrafeRight)) StrafeRight = def.StrafeRight;
-            if (string.IsNullOrWhiteSpace(ToggleHud))   ToggleHud   = def.ToggleHud;
-            if (string.IsNullOrWhiteSpace(ToggleMenu))  ToggleMenu  = def.ToggleMenu;
+            if (string.IsNullOrWhiteSpace(Throw))          Throw          = def.Throw;
+            if (string.IsNullOrWhiteSpace(CancelThrow))    CancelThrow    = def.CancelThrow;
+            if (string.IsNullOrWhiteSpace(Dive))           Dive           = def.Dive;
+            if (string.IsNullOrWhiteSpace(StrafeLeft))     StrafeLeft     = def.StrafeLeft;
+            if (string.IsNullOrWhiteSpace(StrafeRight))    StrafeRight    = def.StrafeRight;
+            if (string.IsNullOrWhiteSpace(TurnLeft))       TurnLeft       = def.TurnLeft;
+            if (string.IsNullOrWhiteSpace(TurnRight))      TurnRight      = def.TurnRight;
+            if (string.IsNullOrWhiteSpace(ToggleHud))      ToggleHud      = def.ToggleHud;
+            if (string.IsNullOrWhiteSpace(ToggleMenu))     ToggleMenu     = def.ToggleMenu;
             if (string.IsNullOrWhiteSpace(RecallDisc))     RecallDisc     = def.RecallDisc;
             if (string.IsNullOrWhiteSpace(AutoPass))       AutoPass       = def.AutoPass;
             if (string.IsNullOrWhiteSpace(ToggleDiscGolf)) ToggleDiscGolf = def.ToggleDiscGolf;
@@ -81,13 +116,6 @@ namespace PuckUltimateFrisbeeMod
             if (Crouch    == null) Crouch    = "";
             if (Sprint    == null) Sprint    = "";
         }
-        // Warmup Helpers
-        public string RecallDisc     = "<Keyboard>/r";
-        public string AutoPass       = "<Keyboard>/g";
-        public string ToggleDiscGolf = "<Keyboard>/h";
-        public string GolfScorecard  = "<Keyboard>/c";
-        public string ToggleJackpot  = "<Keyboard>/j";
-        public string CyclePassMode  = "<Keyboard>/b"; // V is the game's push-to-talk
     }
 
     public static class UltimateKeybindManager
@@ -107,8 +135,8 @@ namespace PuckUltimateFrisbeeMod
         private static string _configPath;
         private static bool _initialized;
 
-        // Cached zero-allocation ButtonControls for direct polling
-        private static readonly ButtonControl[] _cachedControls = new ButtonControl[17];
+        // Resize cached controls array from 17 -> 19:
+        private static readonly ButtonControl[] _cachedControls = new ButtonControl[19];
         private static Keyboard _cachedKeyboardDevice;
         private static Mouse _cachedMouseDevice;
 
@@ -189,7 +217,9 @@ namespace PuckUltimateFrisbeeMod
                     string json = File.ReadAllText(_configPath);
                     var loaded = JsonUtility.FromJson<UltimateKeybindConfig>(json);
                     Config = loaded ?? UltimateKeybindConfig.CreateDefaults();
+                    bool migrated = Config.MigrateIfNeeded();
                     Config.EnsureModDefaultsPopulated();
+                    if (migrated) SaveConfig();
                 }
                 else
                 {
@@ -229,6 +259,8 @@ namespace PuckUltimateFrisbeeMod
                 case UltimateBindAction.Throw:       return Config.Throw;
                 case UltimateBindAction.CancelThrow: return Config.CancelThrow;
                 case UltimateBindAction.Dive:        return Config.Dive;
+                case UltimateBindAction.TurnLeft:       return Config.TurnLeft;
+                case UltimateBindAction.TurnRight:      return Config.TurnRight;
                 case UltimateBindAction.StrafeLeft:  return Config.StrafeLeft;
                 case UltimateBindAction.StrafeRight: return Config.StrafeRight;
                 case UltimateBindAction.ToggleHud:   return Config.ToggleHud;
@@ -274,6 +306,8 @@ namespace PuckUltimateFrisbeeMod
                 case UltimateBindAction.Dive:        Config.Dive        = clean; break;
                 case UltimateBindAction.StrafeLeft:  Config.StrafeLeft  = clean; break;
                 case UltimateBindAction.StrafeRight: Config.StrafeRight = clean; break;
+                case UltimateBindAction.TurnLeft:       Config.TurnLeft       = clean; break;
+                case UltimateBindAction.TurnRight:      Config.TurnRight      = clean; break;
                 case UltimateBindAction.ToggleHud:   Config.ToggleHud   = clean; break;
                 case UltimateBindAction.ToggleMenu:  Config.ToggleMenu  = clean; break;
                 case UltimateBindAction.DiscTrack:   Config.DiscTrack   = clean; break;
