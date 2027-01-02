@@ -294,6 +294,7 @@ namespace PuckUltimateFrisbeeMod
             var nm = NetworkManager.Singleton;
             if (nm == null || !nm.IsServer || nm.CustomMessagingManager == null) return;
             if (targetClientId == NetworkManager.ServerClientId) return; // Listen server host already has state
+            if (UltimateBotIdentity.IsBotClientId(targetClientId)) return;
 
             var pucks = PuckRegistry.GetPucks(false);
             if (pucks == null) return;

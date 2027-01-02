@@ -92,7 +92,9 @@ namespace PuckUltimateFrisbeeMod
             if (now < _nextCheckTime) return;
             _nextCheckTime = now + 10f;
 
-            var players = PlayerRegistry.GetPlayers(false).Where(p => p != null).ToList();
+            var players = PlayerRegistry.GetPlayers(false)
+                .Where(p => p != null && !UltimateBotIdentity.IsBot(p))
+                .ToList();
             int count = players.Count;
 
             if (count == 0)

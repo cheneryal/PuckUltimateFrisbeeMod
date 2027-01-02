@@ -1224,8 +1224,13 @@ namespace PuckUltimateFrisbeeMod
         public static float StrafeSprintSpeed = 8.0f;
         public static float StrafeResponsiveness = 24.0f;
 
-        /// <summary>Half-angle (deg) of the free catching/blocking hand cone while running. Set to 0 for pure 1:1 FPS steering.</summary>
-        public static float RunningHandConeDeg = 25.0f;
+        /// <summary>While running forward (W), hand deflection past this angle gently carves your body toward your reach without restricting arm range.</summary>
+        public static float RunningCarveDeadzoneDeg = 38.0f;
+        /// <summary>Maximum gentle carve speed (deg/s) while running forward with hand extended wide.</summary>
+        public static float RunningCarveMaxDegPerSec = 240.0f;
+        /// <summary>Outer hand angle (deg) where pushing outward directly turns your body 360° (full ±92.5° arm reach stays unlocked).</summary>
+        public static float RunningEdgeTurnDeg = 78.0f;
+        public static float RunningEdgeTurnScale = 1.0f;
         /// <summary>While holding the disc and NOT armed, pushing past this angle gently pivots your body.</summary>
         public static float HoldingEdgeTurnThresholdDeg = 78.0f;
         public static float HoldingEdgeTurnScale = 0.65f;
@@ -1686,8 +1691,6 @@ namespace PuckUltimateFrisbeeMod
             float horizAxis = ClientStrafeState.TryGetValue(player.OwnerClientId, out sbyte s)
                 ? s
                 : (Mathf.Abs(move.x) > MinAxis ? Mathf.Sign(move.x) : 0f);
-            sbyte strafe = ClientStrafeState.TryGetValue(player.OwnerClientId, out sbyte s) ? s : (sbyte)0;
-            float horizAxis = Mathf.Abs(move.x) > MinAxis ? Mathf.Sign(move.x) : strafe;
 
             Vector3 dir = (Mathf.Abs(move.y) > MinAxis ? body.transform.forward * Mathf.Sign(move.y) : Vector3.zero)
                         + (Mathf.Abs(horizAxis) > MinAxis ? body.transform.right * horizAxis : Vector3.zero);
@@ -1836,7 +1839,7 @@ namespace PuckUltimateFrisbeeMod
     }
 
     // =========================================================================
-    // HYBRID FREE-AIM CONE FPS MOUSE STEERING (CLIENT-SIDE STATE & LEAD)
+    // FULL-REACH HAND + ATHLETIC CARVE / EDGE-TURN FPS STEERING (CLIENT-SIDE)
     // =========================================================================
     public static class UltimateFpsSteerClient
     {
@@ -1845,6 +1848,7 @@ namespace PuckUltimateFrisbeeMod
 
         private static bool _hasInitialized = false;
         private static bool _wasHoldingDisc = false;
+        private static bool _wasCarving = false;
         private static Vector3 _lastBodyPos = Vector3.zero;
         private static float _lastBodyYaw = 0f;
         private static float _smoothedLeadYaw = 0f;
@@ -1852,12 +1856,14 @@ namespace PuckUltimateFrisbeeMod
         private static float _lastSentYaw = 0f;
         private static bool _lastSentActive = false;
         private static float _lastYawSendTime = -999f;
+        private static float _lastSteerInputTime = -999f;
 
         public static void Reset()
         {
             IsSteerActive = false;
             _hasInitialized = false;
             _wasHoldingDisc = false;
+            _wasCarving = false;
             _smoothedLeadYaw = 0f;
             _lastSentActive = false;
         }
@@ -1869,6 +1875,7 @@ namespace PuckUltimateFrisbeeMod
                 TargetBodyYaw = body.transform.eulerAngles.y;
                 _lastBodyYaw = TargetBodyYaw;
             }
+            _wasCarving = false;
             SetSteerInactive();
         }
 
@@ -1895,6 +1902,7 @@ namespace PuckUltimateFrisbeeMod
 
             Vector3 curPos = body.transform.position;
             float curBodyYaw = body.transform.eulerAngles.y;
+            float bodyYawDelta = _hasInitialized ? Mathf.DeltaAngle(_lastBodyYaw, curBodyYaw) : 0f;
 
             bool isFaceOff = GlobalStateManager.GameState.Phase == GamePhase.FaceOff;
             bool isDown = body.HasFallen || UltimateDiveMod.IsPlayerDiving(player) || body.IsFrozen;
@@ -1905,11 +1913,13 @@ namespace PuckUltimateFrisbeeMod
             // Detect first frame or teleport/respawn/external snap -> cleanly resync yaw
             if (!_hasInitialized ||
                 (curPos - _lastBodyPos).sqrMagnitude > 4.0f ||
-                Mathf.Abs(Mathf.DeltaAngle(_lastBodyYaw, curBodyYaw)) > 45f)
+                Mathf.Abs(bodyYawDelta) > 45f)
             {
                 _hasInitialized = true;
                 TargetBodyYaw = curBodyYaw;
+                bodyYawDelta = 0f;
                 _smoothedLeadYaw = 0f;
+                _wasCarving = false;
             }
 
             _lastBodyPos = curPos;
@@ -1918,6 +1928,7 @@ namespace PuckUltimateFrisbeeMod
             if (isFaceOff || isDown || uiBlocked || pi.LookInput.ClientValue)
             {
                 TargetBodyYaw = curBodyYaw;
+                _wasCarving = false;
                 SetSteerInactive();
                 return;
             }
@@ -1928,6 +1939,7 @@ namespace PuckUltimateFrisbeeMod
             if (manualTurnHeld)
             {
                 TargetBodyYaw = curBodyYaw;
+                _wasCarving = false;
                 SetSteerInactive();
                 return;
             }
@@ -1945,28 +1957,27 @@ namespace PuckUltimateFrisbeeMod
             {
                 _wasHoldingDisc = isHolding;
                 TargetBodyYaw = curBodyYaw;
-                if (isHolding)
-                {
-                    SetSteerInactive();
-                }
+                _wasCarving = false;
+                SetSteerInactive();
             }
 
             if (isHolding)
             {
-                // Holding disc: full hand range stays unlocked for Backhand/Forehand & Coil+Whip!
-                // Optional gentle edge-turn ONLY when unarmed (LMB not held) and pushing against the edge.
+                // Holding disc: full ±92.5° range for Backhand/Forehand & Coil+Whip.
+                // Optional gentle edge-turn ONLY when unarmed (LMB not held) and pushing outward.
                 bool isArmed = UltimateLocalThrowTelemetry.IsArmed;
-                float edgeThreshold = UltimateDiveMod.HoldingEdgeTurnThresholdDeg;
-                float handYaw = pi.StickRaycastOriginAngleInput.ClientValue.y;
+                float holdEdge = UltimateDiveMod.HoldingEdgeTurnThresholdDeg;
+                float holdHandYaw = pi.StickRaycastOriginAngleInput.ClientValue.y;
 
                 if (!isArmed &&
-                    ((handYaw >= edgeThreshold && rawDeltaYaw > 0f) ||
-                     (handYaw <= -edgeThreshold && rawDeltaYaw < 0f)))
+                    ((holdHandYaw >= holdEdge && rawDeltaYaw > 0f) ||
+                     (holdHandYaw <= -holdEdge && rawDeltaYaw < 0f)))
                 {
                     if (!IsSteerActive) TargetBodyYaw = curBodyYaw;
                     TargetBodyYaw = Mathf.Repeat(TargetBodyYaw + rawDeltaYaw * UltimateDiveMod.HoldingEdgeTurnScale, 360f);
                     ClampTargetAheadOfBody(curBodyYaw, 55f);
                     IsSteerActive = true;
+                    _lastSteerInputTime = Time.unscaledTime;
                     SendYawIfNeeded();
                 }
                 else
@@ -1977,56 +1988,88 @@ namespace PuckUltimateFrisbeeMod
                 return;
             }
 
-            // --- RUNNING / CATCHING / DEFENDING: HYBRID FREE-AIM CONE ---
-            float cone = Mathf.Max(0f, UltimateDiveMod.RunningHandConeDeg);
+            // --- RUNNING / CATCHING / DEFENDING (FULL ±92.5° ARM REACH UNLOCKED!) ---
             Vector2 curStick = pi.StickRaycastOriginAngleInput.ClientValue;
+            float handYaw = curStick.y;
 
-            // If hand is outside the cone right after releasing a throw, smoothly relax it back into
-            // the cone without spinning the body (unless player actively pushes outward to turn).
-            if (Mathf.Abs(prevStickAngle.y) > cone + 0.5f)
+            // 1. Direct 1:1 Outer Edge-Turn (works standing, strafing, OR running when pushing outward past ±78°)
+            float edgeDeg = UltimateDiveMod.RunningEdgeTurnDeg;
+            bool pushingOuterEdge = (handYaw >= edgeDeg && rawDeltaYaw > 0f) ||
+                                    (handYaw <= -edgeDeg && rawDeltaYaw < 0f);
+            if (pushingOuterEdge)
             {
-                float sign = Mathf.Sign(prevStickAngle.y);
-                if (rawDeltaYaw * sign > 0f)
-                {
-                    // Actively pushing outward -> immediately steer body!
-                    TargetBodyYaw = Mathf.Repeat(TargetBodyYaw + rawDeltaYaw, 360f);
-                    curStick.y = Mathf.MoveTowards(prevStickAngle.y, sign * cone, Time.deltaTime * 220f);
-                }
-                else
-                {
-                    // Moving inward or idle -> smoothly return hand inside cone without turning body
-                    float moved = prevStickAngle.y + rawDeltaYaw;
-                    curStick.y = Mathf.MoveTowards(moved, Mathf.Clamp(moved, -cone, cone), Time.deltaTime * 260f);
-                }
-                pi.StickRaycastOriginAngleInput.ClientValue = curStick;
+                if (!IsSteerActive) TargetBodyYaw = curBodyYaw;
+                TargetBodyYaw = Mathf.Repeat(TargetBodyYaw + rawDeltaYaw * UltimateDiveMod.RunningEdgeTurnScale, 360f);
+                ClampTargetAheadOfBody(curBodyYaw, 70f);
+                IsSteerActive = true;
+                _wasCarving = false;
+                _lastSteerInputTime = Time.unscaledTime;
+                SendYawIfNeeded();
+                return;
             }
-            else
+
+            // 2. While carving, keep the hand world-anchored as the torso rotates into the reach
+            //    so the hand glides smoothly back into the deadzone and never spins endlessly.
+            if (_wasCarving && Mathf.Abs(bodyYawDelta) > 0.001f)
             {
-                float uncappedHandYaw = prevStickAngle.y + rawDeltaYaw;
-                if (uncappedHandYaw > cone)
+                if (Mathf.Sign(bodyYawDelta) == Mathf.Sign(handYaw) && Mathf.Abs(handYaw) > 1f)
                 {
-                    float overflow = uncappedHandYaw - cone;
-                    curStick.y = cone;
+                    curStick.y = Mathf.Clamp(
+                        curStick.y - bodyYawDelta,
+                        pi.MinimumStickRaycastOriginAngle.y,
+                        pi.MaximumStickRaycastOriginAngle.y);
                     pi.StickRaycastOriginAngleInput.ClientValue = curStick;
-                    TargetBodyYaw = Mathf.Repeat(TargetBodyYaw + overflow, 360f);
-                }
-                else if (uncappedHandYaw < -cone)
-                {
-                    float overflow = uncappedHandYaw + cone; // negative
-                    curStick.y = -cone;
-                    pi.StickRaycastOriginAngleInput.ClientValue = curStick;
-                    TargetBodyYaw = Mathf.Repeat(TargetBodyYaw + overflow, 360f);
-                }
-                else
-                {
-                    curStick.y = uncappedHandYaw;
-                    pi.StickRaycastOriginAngleInput.ClientValue = curStick;
+                    handYaw = curStick.y;
                 }
             }
 
-            ClampTargetAheadOfBody(curBodyYaw, 70f);
-            IsSteerActive = true;
-            SendYawIfNeeded();
+            // 3. Smooth Athletic Carve while running forward (W) with hand extended past deadzone
+            float deadzone = UltimateDiveMod.RunningCarveDeadzoneDeg;
+            bool runningForward = pi.MoveInput.ClientValue.y > 0.1f;
+
+            if (runningForward && Mathf.Abs(handYaw) > deadzone)
+            {
+                float sign = Mathf.Sign(handYaw);
+                float excess = Mathf.Abs(handYaw) - deadzone;
+                float maxDeflect = Mathf.Max(1f, pi.MaximumStickRaycastOriginAngle.y - deadzone);
+                float t = Mathf.Clamp01(excess / maxDeflect);
+
+                float carveRate = Mathf.Lerp(45f, UltimateDiveMod.RunningCarveMaxDegPerSec, t * t);
+                float step = Mathf.Min(excess, carveRate * Time.deltaTime);
+
+                if (!IsSteerActive) TargetBodyYaw = curBodyYaw;
+
+                float desiredDeltaFromBody = Mathf.DeltaAngle(curBodyYaw, TargetBodyYaw);
+                float maxTargetDelta = sign * excess;
+                if (sign > 0f)
+                    desiredDeltaFromBody = Mathf.Min(Mathf.Max(desiredDeltaFromBody, 0f) + step, maxTargetDelta);
+                else
+                    desiredDeltaFromBody = Mathf.Max(Mathf.Min(desiredDeltaFromBody, 0f) - step, maxTargetDelta);
+
+                TargetBodyYaw = Mathf.Repeat(curBodyYaw + desiredDeltaFromBody, 360f);
+                ClampTargetAheadOfBody(curBodyYaw, 50f);
+                IsSteerActive = true;
+                _wasCarving = true;
+                _lastSteerInputTime = Time.unscaledTime;
+                SendYawIfNeeded();
+                return;
+            }
+
+            // 4. Finish settling smoothly once mouse/carve stops
+            _wasCarving = false;
+            if (IsSteerActive)
+            {
+                float remaining = Mathf.Abs(Mathf.DeltaAngle(curBodyYaw, TargetBodyYaw));
+                if (remaining < 0.75f || (Time.unscaledTime - _lastSteerInputTime) > 0.35f)
+                {
+                    TargetBodyYaw = curBodyYaw;
+                    SetSteerInactive();
+                }
+                else
+                {
+                    SendYawIfNeeded();
+                }
+            }
         }
 
         private static void ClampTargetAheadOfBody(float curBodyYaw, float maxLeadDeg)
@@ -2070,23 +2113,6 @@ namespace PuckUltimateFrisbeeMod
             float rawLead = Mathf.Clamp(Mathf.DeltaAngle(body.transform.eulerAngles.y, TargetBodyYaw), -60f, 60f);
             _smoothedLeadYaw = rawLead;
             return _smoothedLeadYaw;
-        }
-    }
-
-    [HarmonyPatch(typeof(PlayerInput), "UpdateInputs")]
-    public static class PlayerInput_FpsMouseSteer_Patch
-    {
-        [HarmonyPrefix]
-        public static void Prefix(PlayerInput __instance, out Vector2 __state)
-        {
-            __state = __instance != null ? __instance.StickRaycastOriginAngleInput.ClientValue : Vector2.zero;
-        }
-
-        [HarmonyPostfix]
-        public static void Postfix(PlayerInput __instance, Vector2 __state)
-        {
-            if (UltimateFrisbeePlugin.IsHeadlessServer) return;
-            UltimateFpsSteerClient.OnAfterPlayerInputUpdate(__instance, __state);
         }
     }
 
@@ -2707,10 +2733,6 @@ namespace PuckUltimateFrisbeeMod
                 float latInput = UltimateDiveMod.ClientStrafeState.TryGetValue(player.OwnerClientId, out sbyte sdPivot)
                     ? sdPivot
                     : Mathf.Clamp(move.x, -1f, 1f);
-                sbyte qeStrafe = UltimateDiveMod.ClientStrafeState.TryGetValue(player.OwnerClientId, out sbyte sdPivot) ? sdPivot : (sbyte)0;
-
-                float fwdInput = Mathf.Clamp(move.y, -1f, 1f);
-                float latInput = qeStrafe != 0 ? qeStrafe : Mathf.Clamp(move.x, -1f, 1f);
 
                 Vector3 fwdDir = Vector3.ProjectOnPlane(__instance.transform.forward, Vector3.up).normalized;
                 Vector3 rightDir = Vector3.ProjectOnPlane(__instance.transform.right, Vector3.up).normalized;

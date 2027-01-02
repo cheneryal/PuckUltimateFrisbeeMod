@@ -1435,6 +1435,15 @@ namespace PuckUltimateFrisbeeMod
             DrawSolidRect(new Rect(pivotTrack.x, pivotTrack.y, pivotTrack.width * pivotExt, pivotTrack.height), pivotFillCol);
 
             _throwStatusStyle.normal.textColor = new Color(0.68f, 0.75f, 0.82f, 0.85f);
+            string _sLeft  = UltimateKeybindManager.GetDisplayLabel(UltimateBindAction.StrafeLeft);
+            string _sRight = UltimateKeybindManager.GetDisplayLabel(UltimateBindAction.StrafeRight);
+            string _tLeft  = UltimateKeybindManager.GetDisplayLabel(UltimateBindAction.TurnLeft);
+            string _tRight = UltimateKeybindManager.GetDisplayLabel(UltimateBindAction.TurnRight);
+            string pivotHint = (_sLeft == "A" && _sRight == "D")
+                ? $"WASD: PIVOT · {_tLeft}/{_tRight}: TURN"
+                : $"W/S+{_sLeft}/{_sRight}: PIVOT · {_tLeft}/{_tRight}: TURN";
+
+            _throwStatusStyle.normal.textColor = new Color(0.68f, 0.75f, 0.82f, 0.85f);
             GUI.Label(new Rect(panel.x + 172f, panel.y + 68f, 184f, 20f),
                 armed ? $"{cancelKey}: CANCEL" : pivotHint,
                 _throwStatusStyle);
@@ -1460,6 +1469,7 @@ namespace PuckUltimateFrisbeeMod
             string menuKey     = UltimateKeybindManager.GetDisplayLabel(UltimateBindAction.ToggleMenu);
             string throwKey    = UltimateKeybindManager.GetDisplayLabel(UltimateBindAction.Throw);
             string cancelKey   = UltimateKeybindManager.GetDisplayLabel(UltimateBindAction.CancelThrow);
+            string diveKey     = UltimateKeybindManager.GetDisplayLabel(UltimateBindAction.Dive);
             string strafeLeft  = UltimateKeybindManager.GetDisplayLabel(UltimateBindAction.StrafeLeft);
             string strafeRight = UltimateKeybindManager.GetDisplayLabel(UltimateBindAction.StrafeRight);
             string strafePair  = $"{strafeLeft} / {strafeRight}";

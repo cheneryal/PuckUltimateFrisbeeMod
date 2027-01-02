@@ -200,7 +200,7 @@ namespace PuckUltimateFrisbeeMod
         {
             foreach (Player p in PlayerRegistry.GetPlayers(false))
             {
-                if (p == null) continue;
+                if (p == null || UltimateBotIdentity.IsBot(p)) continue;
                 PlayerTeam team = UltimateRulesManager.GetTeam(p);
                 if (team != PlayerTeam.Red && team != PlayerTeam.Blue) continue;
 
@@ -287,7 +287,8 @@ namespace PuckUltimateFrisbeeMod
                 return;
             _nextWatchdogCheckTime = now + 10f;
 
-            int playerCount = PlayerRegistry.GetPlayers(false).Count(p => p != null);
+            int playerCount = PlayerRegistry.GetPlayers(false)
+                .Count(p => p != null && !UltimateBotIdentity.IsBot(p));
 
             if (playerCount > 0)
             {

@@ -31,6 +31,9 @@ namespace PuckUltimateFrisbeeMod
 
     public class UltimateGameModeConfig : PublicGameModeConfig
     {
+        public bool autoFillBots = true;
+        public int targetPlayersPerTeam = 5;
+
         public UltimateGameModeConfig()
         {
             // Time for a round of golf. /vs starts the match earlier.
@@ -76,6 +79,23 @@ namespace PuckUltimateFrisbeeMod
 
         /// <summary>Whether this server can play something else than frisbee.</summary>
         public static bool HasChoice => _always == null || OtherGames().Any();
+
+        public static bool TryGetFrisbeeConfig(out UltimateGameModeConfig config)
+        {
+            config = null;
+            if (Selected == null) return false;
+            try
+            {
+                var prop = AccessTools.Property(Selected.GetType(), "Config")
+                        ?? AccessTools.Property(Selected.GetType(), "GameModeConfig");
+                var field = AccessTools.Field(Selected.GetType(), "config")
+                         ?? AccessTools.Field(Selected.GetType(), "gameModeConfig");
+                object raw = prop != null ? prop.GetValue(Selected) : field?.GetValue(Selected);
+                config = raw as UltimateGameModeConfig;
+                return config != null;
+            }
+            catch { return false; }
+        }
 
         // ---------------------------------------------------------------------
         // IN AND OUT OF THE LIST
@@ -124,6 +144,7 @@ namespace PuckUltimateFrisbeeMod
                     if (ReferenceEquals(Selected, _frisbee)) Call("DeselectGameMode");
                 }
                 UltimateModeCommand.Remove();
+                UltimateBotCommand.Remove();
             }
             _harmony.UnpatchSelf();
             _frisbee = null;
@@ -235,12 +256,17 @@ namespace PuckUltimateFrisbeeMod
 
         private static void AfterDisable()
         {
-            if (Selected == null || !IsRunning(Selected)) UltimateMode.Stop();
+            if (Selected == null || !IsRunning(Selected))
+            {
+                UltimateBotCommand.Remove();
+                UltimateMode.Stop();
+            }
         }
 
         private static void AddCommand()
         {
             if (Selected != null && IsRunning(Selected) && HasChoice) UltimateModeCommand.AddTo(Selected);
+            if (Selected != null && IsRunning(Selected) && ReferenceEquals(Selected, Map[Name])) UltimateBotCommand.AddTo(Selected);
         }
 
         // ---------------------------------------------------------------------

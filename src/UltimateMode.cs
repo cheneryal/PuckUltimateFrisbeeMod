@@ -51,7 +51,8 @@ namespace PuckUltimateFrisbeeMod
             new Part("far away positions", UltimateFarSync.Reset, UltimateFarSync.Reset),
             new Part("park", () => { }, UltimatePark.Dispose),
             new Part("field", BuildField, () => { }),
-            new Part("players and discs", TakeOver, () => { })
+            new Part("players and discs", TakeOver, () => { }),
+            new Part("bots", UltimateBotManager.Initialize, UltimateBotManager.Dispose)
         };
 
         public static bool Active { get; private set; }

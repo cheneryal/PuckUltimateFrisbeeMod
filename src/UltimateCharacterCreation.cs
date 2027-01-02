@@ -131,6 +131,7 @@ namespace PuckUltimateFrisbeeMod
             var nm = NetworkManager.Singleton;
             if (nm == null || !nm.IsServer || nm.CustomMessagingManager == null) return;
             if (targetClientId == NetworkManager.ServerClientId) return;
+            if (UltimateBotIdentity.IsBotClientId(targetClientId)) return;
             if (SyncedAppearances.Count == 0) return;
 
             using (var writer = new FastBufferWriter(16 + SyncedAppearances.Count * 16, Allocator.Temp))

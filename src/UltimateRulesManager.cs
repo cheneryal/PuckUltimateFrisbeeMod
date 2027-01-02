@@ -1374,6 +1374,55 @@ namespace PuckUltimateFrisbeeMod
             }
         }
 
+        internal static void ServerExecuteBotThrow(Puck disc, Player thrower, UltimateBotAI.BotThrowPlan plan)
+        {
+            if (disc == null || disc.Rigidbody == null || thrower == null || thrower.PlayerBody == null || thrower.Stick == null)
+                return;
+
+            bool isWarmup = UltimateRulesManager.IsWarmup;
+            var ds = UltimateRulesManager.GetDiscState(disc);
+            if (isWarmup) LoadDiscState(ds);
+            try
+            {
+                if (UltimateRulesManager.Holder != thrower) return;
+
+                ulong clientId = thrower.OwnerClientId;
+                if (!UltimateRulesManager.WindupTrackers.TryGetValue(clientId, out var tracker))
+                {
+                    tracker = new UltimateRulesManager.ThrowMotionTracker();
+                    UltimateRulesManager.WindupTrackers[clientId] = tracker;
+                }
+
+                UltimateBotAI.StageBotThrowPlan(clientId, plan);
+
+                Vector2 stickAngle = thrower.PlayerInput != null
+                    ? thrower.PlayerInput.StickRaycastOriginAngleInput.ServerValue
+                    : Vector2.zero;
+                bool isLeft = thrower.Handedness == PlayerHandedness.Left;
+
+                ExecuteMotionThrow(
+                    disc,
+                    thrower,
+                    tracker,
+                    stickAngle,
+                    plan.LaunchHorizDir,
+                    plan.ThrowType,
+                    plan.InitialRollDeg,
+                    plan.SpinSign,
+                    isLeft,
+                    UltimateRulesManager.GetPivotExtension01(thrower));
+            }
+            catch (Exception ex)
+            {
+                UltimateFrisbeePlugin.ModLogger.Error($"ServerExecuteBotThrow error for {thrower.Username}: {ex}");
+            }
+            finally
+            {
+                SaveDiscState(ds);
+                if (isWarmup) UltimateRulesManager.Holder = null;
+            }
+        }
+
         internal static void ServerReleaseWarmupHolder(Puck disc)
         {
             if (disc == null || !UltimateRulesManager.IsWarmup) return;
@@ -2789,8 +2838,8 @@ namespace PuckUltimateFrisbeeMod
 
         private static void OnGamePhaseChanged(Puck disc, GamePhase prevPhase, GamePhase newPhase)
         {
+            UltimateBotManager.NotifyPhaseChanged();
             UltimateWarmupPlayground.OnServerPhaseChanged(newPhase);
-            Level_GrassStadiumSetup_Patch.MoveSpawnPositionsToGoalLines();
 
             if (newPhase == GamePhase.Warmup)
             {
@@ -3011,7 +3060,7 @@ namespace PuckUltimateFrisbeeMod
             }
 
             var teamPlayers = PlayerRegistry.GetPlayers(false)
-                .Where(p => p != null && (UltimateRulesManager.GetTeam(p) == PlayerTeam.Blue || UltimateRulesManager.GetTeam(p) == PlayerTeam.Red))
+                .Where(p => p != null && p.IsCharacterSpawned && (UltimateRulesManager.GetTeam(p) == PlayerTeam.Blue || UltimateRulesManager.GetTeam(p) == PlayerTeam.Red))
                 .ToList();
 
             if (teamPlayers.Count == 0) return;
@@ -3179,14 +3228,26 @@ namespace PuckUltimateFrisbeeMod
                 launchPitchDeg = Mathf.Clamp(Mathf.Max(launchPitchDeg, 12f), 10f, 28f);
             }
 
+            float domSign = isLeftHanded ? -1f : 1f;
+            float initialRollDeg = Mathf.Clamp(hyzerAngle, -172f, 172f);
+
+            if (UltimateBotAI.TryConsumeBotThrowPlan(thrower, out UltimateBotAI.BotThrowPlan botPlan))
+            {
+                launchHorizDir = botPlan.LaunchHorizDir;
+                launchSpeed = botPlan.LaunchSpeed;
+                launchPitchDeg = botPlan.LaunchPitchDeg;
+                initialRollDeg = botPlan.InitialRollDeg;
+                normalizedPower = botPlan.NormalizedPower;
+                wobble = botPlan.Wobble;
+                throwType = botPlan.ThrowType;
+                spinSign = botPlan.SpinSign;
+            }
+
             Quaternion aimYawRot = Quaternion.LookRotation(launchHorizDir, Vector3.up);
             Vector3 launchDir = (aimYawRot * Quaternion.Euler(-launchPitchDeg, 0f, 0f)) * Vector3.forward;
             launchDir.Normalize();
 
             float discHorizonPitchDeg = Mathf.Clamp(launchPitchDeg * 0.45f + 2.0f, -4f, 16f);
-
-            float domSign = isLeftHanded ? -1f : 1f;
-            float initialRollDeg = Mathf.Clamp(hyzerAngle, -172f, 172f);
 
             if (throwType == UltimateThrowType.Hammer && Mathf.Abs(initialRollDeg) < 100f)
             {
